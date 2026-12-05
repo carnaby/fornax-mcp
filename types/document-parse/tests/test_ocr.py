@@ -61,6 +61,9 @@ def fake_transformers(log):
             return types.SimpleNamespace(tolist=lambda: list(SCORED_TOKENS))
 
     class Tokenizer:
+        def convert_ids_to_tokens(self, ids):
+            return [f"<0x{t[0]:02X}>" if byte_token(t) else t.decode() for t in ids]
+
         def decode(self, ids, skip_special_tokens):
             assert skip_special_tokens
             return b"".join(ids).decode("utf-8", errors="replace")
@@ -116,6 +119,11 @@ class GenerateTest(unittest.TestCase):
         self.assertEqual(ocr.generate_kwargs(33, 1.05), {"max_new_tokens": 33, "do_sample": False, "use_cache": True, "repetition_penalty": 1.05})
 
 
+def byte_token(token):
+    """A byte-fallback token of the fake decoder: one byte of a character outside ASCII."""
+    return len(token) == 1 and token[0] >= 0x80
+
+
 class TokenEndsTest(unittest.TestCase):
     """token_ends with a decoder of UTF-8 bytes, as PaddleOCR-VL's byte fallback decodes: an unfinished character
     decodes to U+FFFD."""
@@ -131,36 +139,41 @@ class TokenEndsTest(unittest.TestCase):
 
     def test_ends_of_whole_characters_are_the_prefix_lengths(self):
         ids = [b"Tuk", b" 3", b",5", b"\n", b"so", "ľ".encode()]
-        ends, probs = ocr.token_ends(self.decode, ids, [0.9, 0.8, 0.7, 0.99, 0.6, 0.5])
+        ends, probs = ocr.token_ends(self.decode, ids, [0.9, 0.8, 0.7, 0.99, 0.6, 0.5], byte_token)
         self.assertEqual(ends, [3, 5, 7, 8, 10, 11])
         self.assertEqual(probs, [0.9, 0.8, 0.7, 0.99, 0.6, 0.5])
 
     def test_the_bytes_of_one_character_end_together_with_their_lowest_probability(self):
         ids = [b"500 g ", b"\xe2", b"\x84", b"\xae", b" net"]  # ℮ in three byte tokens
-        ends, probs = ocr.token_ends(self.decode, ids, [0.99, 0.95, 0.4, 0.9, 0.98])
+        ends, probs = ocr.token_ends(self.decode, ids, [0.99, 0.95, 0.4, 0.9, 0.98], byte_token)
         self.assertEqual(ends, [6, 6, 6, 7, 11])
         self.assertEqual(probs, [0.99, 0.95, 0.4, 0.4, 0.98])
 
     def test_a_four_byte_character_does_not_spill_onto_the_next_word(self):
         ids = [b"ok ", b"\xf0", b"\x9f", b"\x98", b"\x80", b" koniec"]  # an emoji in four byte tokens
         probs = [0.99, 0.3, 0.99, 0.99, 0.99, 0.97]
-        ends, folded = ocr.token_ends(self.decode, ids, probs)
+        ends, folded = ocr.token_ends(self.decode, ids, probs, byte_token)
         text = self.decode(ids)
         words = lib.word_confidences(text, ends, folded)
         self.assertEqual([(text[s:e], c) for s, e, c in words], [("ok", 0.99), ("\U0001F600", 0.3), ("koniec", 0.97)])
 
     def test_a_read_cut_inside_a_character_ends_at_the_text_end(self):
         ids = [b"ok ", b"\xc5", b"\xc5"]  # first bytes of two characters, never finished
-        ends, probs = ocr.token_ends(self.decode, ids, [0.99, 0.5, 0.7])
+        ends, probs = ocr.token_ends(self.decode, ids, [0.99, 0.5, 0.7], byte_token)
         self.assertEqual(ends[-1], len(self.decode(ids)))
         self.assertEqual(probs[-1], 0.5)
 
+    def test_a_real_replacement_character_is_a_character_of_its_own(self):
+        ids = [b"a", "\ufffd".encode(), b" b"]  # U+FFFD read from the page, one token of the vocabulary
+        ends, probs = ocr.token_ends(self.decode, ids, [0.9, 0.3, 0.8], byte_token)
+        self.assertEqual((ends, probs), ([1, 2, 4], [0.9, 0.3, 0.8]))
+
     def test_a_long_read_is_decoded_line_by_line_not_prefix_by_prefix(self):
         ids = [b"slovo ", b"druhe ", b"tretie\n"] * 200  # 600 tokens on 200 lines
-        ends, _ = ocr.token_ends(self.decode, ids, [0.9] * len(ids))
-        self.assertEqual(ends, [len(self.decode(ids[: i + 1])) for i in range(len(ids))][: len(ends)])
+        ends, _ = ocr.token_ends(self.decode, ids, [0.9] * len(ids), byte_token)
+        self.assertEqual(ends, [len(self.decode(ids[: i + 1])) for i in range(len(ids))])
         self.decoded.clear()
-        ocr.token_ends(self.decode, ids, [0.9] * len(ids))
+        ocr.token_ends(self.decode, ids, [0.9] * len(ids), byte_token)
         # Prefix by prefix decodes 600 * 601 / 2 = 180 300 tokens; line by line at most a line's 3 tokens per token.
         self.assertLess(sum(self.decoded), 60_000)
 

@@ -232,7 +232,6 @@ class OcrPathTest(RunCase):
         self.assertEqual([name for name in self.outputs() if name != "document.json"], [])
 
 
-
 class BlocksTest(RunCase):
     """Spec 16 G1: blocks.json from the full-page read's paragraphs with token confidence."""
 
@@ -277,6 +276,7 @@ class BlocksTest(RunCase):
         code, _, err = self.run_job(self.doc("label.jpg", b"made up"), params={"blocks": True}, behavior=behavior)
         self.assertEqual(code, 0, err)
         self.assertRegex(last_line(err), r"from 1 page in [0-9.]+ s, 1 block, 1 uncertain word$")
+        self.assertIn("document-parse: image, 1 page: the ocr path", err)
 
     def test_a_long_text_pdf_with_blocks_is_refused_for_blocks_not_as_scanned(self):
         code, _, err = self.run_job(self.doc("a.pdf", PDF), params={"blocks": True}, behavior={"pdf_chars": [1500] * 201})

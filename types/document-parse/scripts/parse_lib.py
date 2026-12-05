@@ -307,7 +307,8 @@ def outputs_json(meta, blocks_meta=None):
 
 def down2(value):
     """A confidence rounded down to 2 places, so that a word under the threshold never shows reaching it (0.8496 ->
-    0.84); the tiny addition keeps 0.29, which is 28.999… hundredths as a float."""
+    0.84). The tiny addition only absorbs float error of the multiplication: the shown value is never above the
+    probability, and may be one hundredth below it."""
     return math.floor(value * 100 + 1e-9) / 100
 
 

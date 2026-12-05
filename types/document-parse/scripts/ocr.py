@@ -1,10 +1,13 @@
 """PaddleOCR-VL 1.6 through transformers (spec 11 § 4.3, § 4.4); the only module that imports torch and transformers,
 and only when an engine is made."""
+import re
+
 import common
 
 PROMPT = "OCR:"
 REPLACEMENT = chr(0xFFFD)  # what an unfinished UTF-8 character decodes to
 NEWLINE = chr(10)
+BYTE_TOKEN = re.compile(r"<0x[0-9A-F]{2}>")  # a byte-fallback token of the vocabulary, as convert_ids_to_tokens names it
 
 
 def generate_kwargs(max_new_tokens, penalty=1.0):
@@ -16,11 +19,12 @@ def generate_kwargs(max_new_tokens, penalty=1.0):
     return kwargs
 
 
-def token_ends(decode, ids, probs):
+def token_ends(decode, ids, probs, is_byte):
     """(ends, probs) of the generated tokens `ids` (spec 16 § 5.1): ends[i] is the length of the decoded text of tokens
     0..i. A character the byte fallback spreads over several tokens (U+2030, U+0155, an emoji) decodes as U+FFFD until its
-    last byte: the end stays where the last whole character ended, and the probabilities of its tokens go, at their
-    lowest, to the token that completes it. The text is decoded line by line from the last token that ended a line, not
+    last byte: after a byte token (`is_byte`) the end stays where the last whole character ended, and the probabilities
+    of its tokens go, at their lowest, to the token that completes it. A U+FFFD the model reads as one token is a
+    character of its own. The text is decoded line by line from the last token that ended a line, not
     prefix by prefix (quadratic: ~3 s of CPU for 4096 tokens); PaddleOCR-VL's tokenizer decodes the same text that way."""
     ends, folded = [], []
     line = base = good = 0  # first token of the line, the text's length before it, the end of the last whole character
@@ -28,7 +32,7 @@ def token_ends(decode, ids, probs):
     for i, prob in zip(range(len(ids)), probs):
         piece = decode(ids[line : i + 1])
         pending = min(pending, prob)
-        held = piece.endswith(REPLACEMENT)
+        held = piece.endswith(REPLACEMENT) and is_byte(ids[i])
         if not held:
             good = base + len(piece)
             if piece.endswith(NEWLINE):
@@ -96,10 +100,13 @@ class PaddleOcr:
             new = ids[0, start:].tolist()
             probs = top.probabilities()
 
-        def decode(part):
-            return self.processor.tokenizer.decode(part, skip_special_tokens=True)
+        tokenizer = self.processor.tokenizer
 
-        ends, probs = token_ends(decode, new, probs)
+        def decode(part):
+            return tokenizer.decode(part, skip_special_tokens=True)
+
+        byte_ids = {i for i, name in zip(new, tokenizer.convert_ids_to_tokens(new)) if BYTE_TOKEN.fullmatch(name)}
+        ends, probs = token_ends(decode, new, probs, byte_ids.__contains__)
         return decode(new), ends, probs
 
     def peak_vram_mib(self):

@@ -156,7 +156,7 @@ def main(argv=None):
         return broken_environment(e)
     except Exception as e:  # a library that fails on a document it should read: retried
         return fail(FAILED, lib.failure_text(e, "the document could not be inspected"))
-    say(f"{kind}" + (f", {pages} pages" if pages is not None else "") + f": the {path} path")
+    say(f"{kind}" + (f", {lib.counted(pages, 'page')}" if pages is not None else "") + f": the {path} path")
     try:
         if path == "text":
             markdown, document, pages, tables, added, vram, block_pages = text_path(convert, a.document, pages)
