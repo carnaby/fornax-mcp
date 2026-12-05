@@ -10,14 +10,38 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 
 import common  # noqa: E402
 import ocr  # noqa: E402
+import parse_lib as lib  # noqa: E402
+
+
+class FakeTensor:
+    """A row of numbers standing in for a tensor: a step's probabilities (softmax is the identity in the fake)."""
+
+    def __init__(self, values):
+        self.values = list(values)
+
+    def float(self):
+        return self
+
+    def max(self, dim):
+        return types.SimpleNamespace(values=FakeTensor([max(self.values)]))
+
+    def tolist(self):
+        return list(self.values)
 
 
 def fake_torch(log, cuda=True):
     return types.SimpleNamespace(
         bfloat16="bfloat16",
         inference_mode=contextlib.nullcontext,
+        softmax=lambda t, dim: t,
+        cat=lambda ts: FakeTensor([v for t in ts for v in t.values]),
         cuda=types.SimpleNamespace(is_available=lambda: cuda, max_memory_allocated=lambda: 2400 * 2**20),
     )
+
+
+# The scored read of the fake model: the new tokens (bytes, decoded as UTF-8) and each step's probabilities.
+SCORED_TOKENS = [b"500 g ", b"\xe2", b"\x84", b"\xae", b"\n"]
+SCORED_STEPS = [[0.99, 0.01], [0.95, 0.05], [0.4, 0.3], [0.9, 0.1], [0.97, 0.03]]
 
 
 def fake_transformers(log):
@@ -31,7 +55,19 @@ def fake_transformers(log):
             log.append(("slice", key[1].start))
             return "NEW IDS"
 
+    class ScoredIds:
+        def __getitem__(self, key):
+            log.append(("slice", key[1].start))
+            return types.SimpleNamespace(tolist=lambda: list(SCORED_TOKENS))
+
+    class Tokenizer:
+        def decode(self, ids, skip_special_tokens):
+            assert skip_special_tokens
+            return b"".join(ids).decode("utf-8", errors="replace")
+
     class Processor:
+        tokenizer = Tokenizer()
+
         def apply_chat_template(self, messages, **kwargs):
             content = messages[0]["content"]
             log.append(("template", content[0]["image"], content[1]["text"], kwargs))
@@ -51,7 +87,12 @@ def fake_transformers(log):
 
         def generate(self, **kwargs):
             log.append(("generate", {k: v for k, v in kwargs.items() if k != "input_ids"}))
-            return Ids()
+            if "logits_processor" not in kwargs:
+                return Ids()
+            for step in SCORED_STEPS:
+                for processor in kwargs["logits_processor"]:
+                    processor("INPUT IDS", FakeTensor(step))
+            return ScoredIds()
 
     class PaddleOCRVLForConditionalGeneration:
         @staticmethod
@@ -65,13 +106,63 @@ def fake_transformers(log):
             log.append(("processor", path))
             return Processor()
 
-    return types.SimpleNamespace(PaddleOCRVLForConditionalGeneration=PaddleOCRVLForConditionalGeneration, AutoProcessor=AutoProcessor)
+    return types.SimpleNamespace(PaddleOCRVLForConditionalGeneration=PaddleOCRVLForConditionalGeneration, AutoProcessor=AutoProcessor,
+                                 LogitsProcessorList=list)
 
 
 class GenerateTest(unittest.TestCase):
     def test_the_cache_is_always_on(self):
         self.assertEqual(ocr.generate_kwargs(4096), {"max_new_tokens": 4096, "do_sample": False, "use_cache": True})
         self.assertEqual(ocr.generate_kwargs(33, 1.05), {"max_new_tokens": 33, "do_sample": False, "use_cache": True, "repetition_penalty": 1.05})
+
+
+class TokenEndsTest(unittest.TestCase):
+    """token_ends with a decoder of UTF-8 bytes, as PaddleOCR-VL's byte fallback decodes: an unfinished character
+    decodes to U+FFFD."""
+
+    def setUp(self):
+        self.decoded = []
+
+        def decode(ids):
+            self.decoded.append(len(ids))
+            return b"".join(ids).decode("utf-8", errors="replace")
+
+        self.decode = decode
+
+    def test_ends_of_whole_characters_are_the_prefix_lengths(self):
+        ids = [b"Tuk", b" 3", b",5", b"\n", b"so", "ľ".encode()]
+        ends, probs = ocr.token_ends(self.decode, ids, [0.9, 0.8, 0.7, 0.99, 0.6, 0.5])
+        self.assertEqual(ends, [3, 5, 7, 8, 10, 11])
+        self.assertEqual(probs, [0.9, 0.8, 0.7, 0.99, 0.6, 0.5])
+
+    def test_the_bytes_of_one_character_end_together_with_their_lowest_probability(self):
+        ids = [b"500 g ", b"\xe2", b"\x84", b"\xae", b" net"]  # ℮ in three byte tokens
+        ends, probs = ocr.token_ends(self.decode, ids, [0.99, 0.95, 0.4, 0.9, 0.98])
+        self.assertEqual(ends, [6, 6, 6, 7, 11])
+        self.assertEqual(probs, [0.99, 0.95, 0.4, 0.4, 0.98])
+
+    def test_a_four_byte_character_does_not_spill_onto_the_next_word(self):
+        ids = [b"ok ", b"\xf0", b"\x9f", b"\x98", b"\x80", b" koniec"]  # an emoji in four byte tokens
+        probs = [0.99, 0.3, 0.99, 0.99, 0.99, 0.97]
+        ends, folded = ocr.token_ends(self.decode, ids, probs)
+        text = self.decode(ids)
+        words = lib.word_confidences(text, ends, folded)
+        self.assertEqual([(text[s:e], c) for s, e, c in words], [("ok", 0.99), ("\U0001F600", 0.3), ("koniec", 0.97)])
+
+    def test_a_read_cut_inside_a_character_ends_at_the_text_end(self):
+        ids = [b"ok ", b"\xc5", b"\xc5"]  # first bytes of two characters, never finished
+        ends, probs = ocr.token_ends(self.decode, ids, [0.99, 0.5, 0.7])
+        self.assertEqual(ends[-1], len(self.decode(ids)))
+        self.assertEqual(probs[-1], 0.5)
+
+    def test_a_long_read_is_decoded_line_by_line_not_prefix_by_prefix(self):
+        ids = [b"slovo ", b"druhe ", b"tretie\n"] * 200  # 600 tokens on 200 lines
+        ends, _ = ocr.token_ends(self.decode, ids, [0.9] * len(ids))
+        self.assertEqual(ends, [len(self.decode(ids[: i + 1])) for i in range(len(ids))][: len(ends)])
+        self.decoded.clear()
+        ocr.token_ends(self.decode, ids, [0.9] * len(ids))
+        # Prefix by prefix decodes 600 * 601 / 2 = 180 300 tokens; line by line at most a line's 3 tokens per token.
+        self.assertLess(sum(self.decoded), 60_000)
 
 
 class EngineTest(unittest.TestCase):
@@ -122,6 +213,15 @@ class EngineTest(unittest.TestCase):
             self.log.clear()
             engine.read("CROP", 33, 1.05)
         self.assertEqual(self.log[2], ("generate", {"max_new_tokens": 33, "do_sample": False, "use_cache": True, "repetition_penalty": 1.05}))
+
+    def test_a_scored_read_keeps_one_probability_per_step_not_the_logits(self):
+        with self.modules():
+            engine = ocr.PaddleOcr()
+            self.log.clear()
+            text, ends, probs = engine.read("PAGE IMAGE", 4096, scored=True)
+        generate = self.log[2][1]
+        self.assertEqual(sorted(generate), ["do_sample", "logits_processor", "max_new_tokens", "use_cache"])
+        self.assertEqual((text, ends, probs), ("500 g \u212e\n", [6, 6, 6, 7, 8], [0.99, 0.95, 0.4, 0.4, 0.97]))
 
     def test_peak_vram(self):
         with self.modules():

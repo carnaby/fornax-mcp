@@ -3,6 +3,8 @@ and only when an engine is made."""
 import common
 
 PROMPT = "OCR:"
+REPLACEMENT = chr(0xFFFD)  # what an unfinished UTF-8 character decodes to
+NEWLINE = chr(10)
 
 
 def generate_kwargs(max_new_tokens, penalty=1.0):
@@ -12,6 +14,50 @@ def generate_kwargs(max_new_tokens, penalty=1.0):
     if penalty != 1.0:
         kwargs["repetition_penalty"] = penalty
     return kwargs
+
+
+def token_ends(decode, ids, probs):
+    """(ends, probs) of the generated tokens `ids` (spec 16 § 5.1): ends[i] is the length of the decoded text of tokens
+    0..i. A character the byte fallback spreads over several tokens (U+2030, U+0155, an emoji) decodes as U+FFFD until its
+    last byte: the end stays where the last whole character ended, and the probabilities of its tokens go, at their
+    lowest, to the token that completes it. The text is decoded line by line from the last token that ended a line, not
+    prefix by prefix (quadratic: ~3 s of CPU for 4096 tokens); PaddleOCR-VL's tokenizer decodes the same text that way."""
+    ends, folded = [], []
+    line = base = good = 0  # first token of the line, the text's length before it, the end of the last whole character
+    pending, held = 1.0, False
+    for i, prob in zip(range(len(ids)), probs):
+        piece = decode(ids[line : i + 1])
+        pending = min(pending, prob)
+        held = piece.endswith(REPLACEMENT)
+        if not held:
+            good = base + len(piece)
+            if piece.endswith(NEWLINE):
+                line, base = i + 1, good
+        ends.append(good)
+        folded.append(pending)
+        if not held:
+            pending = 1.0
+    if held:  # the read stopped inside a character: its bytes end with the text
+        ends[-1] = len(decode(ids))
+    return ends, folded
+
+
+class TopProbability:
+    """A logits processor that keeps each step's highest softmax probability (one number per step, on the card) instead
+    of the step's logits (~1.7 GB for 4096 tokens). The scored read is greedy and has no other processor (no repetition
+    penalty; the model's generation_config adds none), so the highest probability is that of the chosen token, from the
+    raw logits."""
+
+    def __init__(self, torch):
+        self.torch = torch
+        self.steps = []
+
+    def __call__(self, input_ids, scores):
+        self.steps.append(self.torch.softmax(scores.float(), dim=-1).max(dim=-1).values)
+        return scores
+
+    def probabilities(self):
+        return self.torch.cat(self.steps).tolist() if self.steps else []
 
 
 class PaddleOcr:
@@ -25,17 +71,18 @@ class PaddleOcr:
 
         if not torch.cuda.is_available():
             raise common.Unavailable("PyTorch sees no CUDA device: install or update the NVIDIA driver")
-        from transformers import AutoProcessor, PaddleOCRVLForConditionalGeneration
+        from transformers import AutoProcessor, LogitsProcessorList, PaddleOCRVLForConditionalGeneration
 
         folder = str(common.MODELS_DIR / "paddleocr-vl")
         self.torch = torch
+        self.processors = LogitsProcessorList
         self.model = PaddleOCRVLForConditionalGeneration.from_pretrained(folder, dtype=torch.bfloat16).to("cuda").eval()
         self.processor = AutoProcessor.from_pretrained(folder)
 
     def read(self, image, max_new_tokens, penalty=1.0, scored=False):
         """The text of a page or a crop (a PIL image), stripped. With `scored` (spec 16 § 5.1): (text, token_ends,
-        token_probs) instead, the text not stripped so that the offsets fit it: token_ends[i] is the length of the
-        decoded text of tokens 0..i, token_probs[i] the softmax of the raw logits at the chosen token."""
+        token_probs) instead, the text not stripped so that the offsets fit it: token_ends and token_probs as
+        token_ends gives them."""
         messages = [{"role": "user", "content": [{"type": "image", "image": image}, {"type": "text", "text": PROMPT}]}]
         inputs = self.processor.apply_chat_template(messages, tokenize=True, add_generation_prompt=True, return_dict=True,
                                                     return_tensors="pt").to("cuda")
@@ -44,13 +91,16 @@ class PaddleOcr:
             if not scored:
                 ids = self.model.generate(**inputs, **generate_kwargs(max_new_tokens, penalty))
                 return self.processor.batch_decode(ids[:, start:], skip_special_tokens=True)[0].strip()
-            out = self.model.generate(**inputs, **generate_kwargs(max_new_tokens, penalty), return_dict_in_generate=True,
-                                      output_logits=True)
-            new = out.sequences[0, start:].tolist()
-            probs = [self.torch.softmax(out.logits[i][0].float(), dim=-1)[token].item() for i, token in enumerate(new)]
-        decode = self.processor.tokenizer.decode
-        ends = [len(decode(new[: i + 1], skip_special_tokens=True)) for i in range(len(new))]
-        return decode(new, skip_special_tokens=True), ends, probs
+            top = TopProbability(self.torch)
+            ids = self.model.generate(**inputs, **generate_kwargs(max_new_tokens, penalty), logits_processor=self.processors([top]))
+            new = ids[0, start:].tolist()
+            probs = top.probabilities()
+
+        def decode(part):
+            return self.processor.tokenizer.decode(part, skip_special_tokens=True)
+
+        ends, probs = token_ends(decode, new, probs)
+        return decode(new), ends, probs
 
     def peak_vram_mib(self):
         return round(self.torch.cuda.max_memory_allocated() / 2**20)
