@@ -61,7 +61,10 @@ per job (a dense scanned page takes about 20 s).
   `[[ ]]`), `confidence` (its least sure word) and `uncertain` (`word` and `confidence`). A word's confidence is the
   lowest probability of the model's tokens in it; on phone photos of labels about 5 % of correct words fall under 0.85
   too (names, rare words, the label's own typos), so it marks what to check, not what is wrong. The language of a block
-  is not detected. Its `meta`: `format` `fornax-blocks`, `blocks`, `uncertain_words`.
+  is not detected. Confidences are rounded down to 2 places, so an uncertain word never shows reaching the threshold.
+  The blocks hold only the full-page read: regions the layout adds (`added_regions`) are only in `document.md`. A
+  `[[` or `]]` the page itself carries stays as it is in `marked`; `uncertain` is the exact list. Its `meta`: `format`
+  `fornax-blocks`, `blocks`, `uncertain_words`.
 
 ## What it does not do
 

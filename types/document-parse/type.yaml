@@ -24,8 +24,8 @@ params:
       default: false
       description: >-
         Also blocks.json: the paragraphs of an image or PDF read by OCR, each with its words' confidence and the
-        uncertain words marked [[like this]], for a human check. A PDF goes through OCR. The language of a block is not
-        detected.
+        uncertain words marked [[like this]], for a human check. A PDF goes through OCR. The blocks hold the full-page
+        read only (regions added from the layout are only in document.md). The language of a block is not detected.
     min_confidence:
       type: number
       minimum: 0
