@@ -3,6 +3,7 @@ limits, the fill-in from the layout, the Markdown and the outputs. No processes 
 it with the standard library only."""
 import difflib
 import json
+import math
 import re
 import unicodedata
 from collections import Counter, namedtuple
@@ -55,7 +56,8 @@ def conversion_problem(status, messages):
 
 
 def read_params(data):
-    """The checked `ocr` value of params.json (the worker fills in the default, but it is not relied on)."""
+    """The checked params.json as Params (ocr, blocks, min_confidence); a default for each one missing (the worker fills
+    them in, but that is not relied on)."""
     try:
         params = json.loads(data.decode("utf-8"))
     except (ValueError, RecursionError) as e:  # not UTF-8, not JSON, or nested deeper than json reads
@@ -116,11 +118,14 @@ def choose_path(kind, ocr, chars_per_page, blocks=False):
     return "ocr" if average < SCAN_CHARS_PER_PAGE and empty * 2 >= pages else "text"
 
 
-def page_problem(path, pages):
-    """A sentence when the document has more pages than one job of this path reads."""
+def page_problem(path, pages, for_blocks=False):
+    """A sentence when the document has more pages than one job of this path reads. `for_blocks`: the path is OCR only
+    because blocks asked for it (a text PDF)."""
     limit = LIMIT_PAGES[path]
     if pages <= limit:
         return None
+    if for_blocks:
+        return f"the document has {pages} pages and one job reads at most {limit} pages with blocks: split the document into several jobs or leave blocks off"
     scanned = "scanned " if path == "ocr" else ""
     return f"the document has {pages} pages and one job reads at most {limit} {scanned}pages: split the document into several jobs"
 
@@ -300,6 +305,17 @@ def outputs_json(meta, blocks_meta=None):
     return out
 
 
+def down2(value):
+    """A confidence rounded down to 2 places, so that a word under the threshold never shows reaching it (0.8496 ->
+    0.84); the tiny addition keeps 0.29, which is 28.999… hundredths as a float."""
+    return math.floor(value * 100 + 1e-9) / 100
+
+
+def counted(n, noun):
+    """'1 block', '2 blocks'."""
+    return f"{n} {noun}" + ("" if n == 1 else "s")
+
+
 def word_confidences(text, token_ends, token_probs):
     """(start, end, confidence) of each word of `text` (a run without whitespace): the lowest probability of the tokens
     whose characters overlap it (spec 16 § 4). Token i covers text[token_ends[i-1]:token_ends[i]]; a token that adds
@@ -334,8 +350,8 @@ def paragraph_blocks(text, words, min_confidence):
             "bbox": None,
             "text": m.group().replace("\r\n", "\n"),
             "marked": "".join(marked).replace("\r\n", "\n"),
-            "confidence": round(min((w[2] for w in inside), default=1.0), 2),
-            "uncertain": [{"word": text[s:e], "confidence": round(c, 2)} for s, e, c in uncertain],
+            "confidence": down2(min((w[2] for w in inside), default=1.0)),
+            "uncertain": [{"word": text[s:e], "confidence": down2(c)} for s, e, c in uncertain],
         })
     return blocks
 

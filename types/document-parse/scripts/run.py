@@ -48,6 +48,7 @@ def choose(convert, document, kind, ocr, blocks=False):
     """The path and the number of pages (None when only Docling can tell, e.g. a DOCX); spec § 4.1, spec 16."""
     chars = convert.pdf_profile(document) if kind == "pdf" else None
     path = lib.choose_path(kind, ocr, chars, blocks)
+    for_blocks = blocks and lib.choose_path(kind, ocr, chars) != path
     if chars is not None:
         pages = len(chars)
     elif kind == "image":
@@ -55,7 +56,7 @@ def choose(convert, document, kind, ocr, blocks=False):
     else:
         pages = None
     if pages is not None:
-        problem = lib.page_problem(path, pages)
+        problem = lib.page_problem(path, pages, for_blocks)
         if problem:
             raise lib.Rejected(problem)
     return path, pages
@@ -184,8 +185,8 @@ def main(argv=None):
     except OSError as e:
         return fail(FAILED, f"the outputs could not be written ({lib.one_line(e)})")
     progress(1.0, "done")
-    blocks_said = f", {blocks_meta['blocks']} blocks, {blocks_meta['uncertain_words']} uncertain words" if blocks_meta else ""
-    say(f"document.md: {meta['characters']} characters from {pages} pages in {meta['seconds']} s{blocks_said}")
+    blocks_said = f", {lib.counted(blocks_meta['blocks'], 'block')}, {lib.counted(blocks_meta['uncertain_words'], 'uncertain word')}" if blocks_meta else ""
+    say(f"document.md: {lib.counted(meta['characters'], 'character')} from {lib.counted(pages, 'page')} in {meta['seconds']} s{blocks_said}")
     return OK
 
 

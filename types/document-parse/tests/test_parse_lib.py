@@ -118,6 +118,7 @@ class PathTest(unittest.TestCase):
         self.assertIsNone(lib.page_problem("ocr", 200))
         self.assertEqual(lib.page_problem("text", 1001), "the document has 1001 pages and one job reads at most 1000 pages: split the document into several jobs")
         self.assertEqual(lib.page_problem("ocr", 201), "the document has 201 pages and one job reads at most 200 scanned pages: split the document into several jobs")
+        self.assertEqual(lib.page_problem("ocr", 201, for_blocks=True), "the document has 201 pages and one job reads at most 200 pages with blocks: split the document into several jobs or leave blocks off")
 
 
 class TextTest(unittest.TestCase):
@@ -348,6 +349,13 @@ class BlocksTest(unittest.TestCase):
         words = lib.word_confidences(text, *one_token_per_word(text, {"a": 0.99}))
         self.assertEqual(lib.paragraph_blocks(text, words, 0)[0]["uncertain"], [])
         self.assertEqual(lib.paragraph_blocks(text, words, 1)[0]["marked"], "[[a]] b")
+
+    def test_a_word_under_the_threshold_never_shows_reaching_it(self):
+        text = "Nahrung 0,29"
+        block = lib.paragraph_blocks(text, [(0, 7, 0.8496), (8, 12, 0.29)], 0.85)[0]
+        self.assertEqual(block["uncertain"], [{"word": "Nahrung", "confidence": 0.84}, {"word": "0,29", "confidence": 0.29}])
+        self.assertEqual(block["confidence"], 0.29)
+        self.assertEqual(lib.paragraph_blocks("a", [(0, 1, 0.8496)], 0.85)[0]["confidence"], 0.84)
 
     def test_a_block_without_words_is_certain(self):
         self.assertEqual(lib.paragraph_blocks("x", [], 0.85)[0]["confidence"], 1.0)
