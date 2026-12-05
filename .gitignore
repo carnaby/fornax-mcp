@@ -14,3 +14,6 @@ __pycache__/
 types/*/env/
 # The tray's installers CI puts into the server image (spec 06d 2.2).
 tray-installers/
+# Personal Claude Code settings and its worktrees; .claude/settings.json is shared.
+.claude/settings.local.json
+.claude/worktrees/
