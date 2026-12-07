@@ -20,9 +20,9 @@ export const clientJobView = z.object({
   change: z.string(),
   /** Only in answers about one job (spec 05a 5.2). */
   note: z.string().nullable().optional(),
-  /** Spec 18: a running job's count of high-priority jobs waiting, else null; a server before 0.18.0 leaves it out. */
+  /** Spec 18: a running job's count of high-priority jobs waiting, else null; a server before 0.18.1 leaves it out. */
   high_waiting: z.number().int().nullable().optional(),
-  /** Spec 18: who submitted the earliest of them and since when; null without one; absent before 0.18.0. */
+  /** Spec 18: who submitted the earliest of them and since when; null without one; absent before 0.18.1. */
   high_waiting_first: z.object({ agent: z.string().nullable(), owner: z.string().nullable(), since: z.string() }).nullable().optional(),
 });
 export type ClientJobView = z.infer<typeof clientJobView>;
