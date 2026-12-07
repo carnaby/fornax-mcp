@@ -156,6 +156,35 @@ class OmniVoiceTest(EngineCase):
         self.assertEqual((engine.sample_rate, engine.per_paragraph, len(first)), (24000, False, 7 * 4))
         self.assertEqual(engine.meta(), {"model_repo": "k2-fsa/OmniVoice", "revision": common.OMNIVOICE_REVISION, "seed": 42, "peak_vram_mib": 3072})
 
+    def test_one_model_speaks_several_voices_each_prepared_once(self):
+        voices = self.dir / "voices"
+        voices.mkdir()
+        (voices / "voices.json").write_text(json.dumps({"klara": {"file": "klara.wav", "text": "A."}, "peter": {"file": "peter.wav", "text": "B."}}), encoding="utf-8")
+        for name in ("klara", "peter"):
+            (voices / f"{name}.wav").write_bytes(b"RIFF")
+        log = self.log
+
+        class Model:
+            sampling_rate = 24000
+
+            def create_voice_clone_prompt(self, ref_audio, ref_text):
+                log.append(("prompt", Path(ref_audio).stem))
+                return "P-" + Path(ref_audio).stem
+
+            def generate(self, text, language, voice_clone_prompt, speed):
+                log.append(("generate", text, voice_clone_prompt))
+                return [FakeArray([0.2] * 7)]
+
+        omnivoice = types.SimpleNamespace(OmniVoice=types.SimpleNamespace(from_pretrained=lambda path, device_map, dtype: (log.append(("from_pretrained",)), Model())[1]))
+        with mock.patch.object(common, "VOICES_DIR", voices), self.modules(), mock.patch.dict(sys.modules, {"omnivoice": omnivoice}):
+            engine = synth.load("omnivoice", "klara")
+            for text, voice in (("a", None), ("b", "peter"), ("c", "peter"), ("d", "klara")):
+                list(engine.speak(text, 1) if voice is None else engine.speak(text, 1, voice))
+        names = [entry[0] for entry in log]
+        self.assertEqual(names.count("from_pretrained"), 1)
+        self.assertEqual([entry[1] for entry in log if entry[0] == "prompt"], ["klara", "peter"])
+        self.assertEqual([entry[2] for entry in log if entry[0] == "generate"], ["P-klara", "P-peter", "P-peter", "P-klara"])
+
     def test_no_cuda_is_unavailable(self):
         with self.modules(cuda=False), self.assertRaisesRegex(synth.Unavailable, r"PyTorch sees no CUDA device"):
             synth.load("omnivoice", "klara")

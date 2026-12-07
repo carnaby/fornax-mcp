@@ -36,7 +36,8 @@ class PiperEngine:
         self.sample_rate = self.voice.config.sample_rate
         self.length_scale = self.voice.config.length_scale
 
-    def speak(self, text, speed):
+    def speak(self, text, speed, voice=None):
+        """`voice` is ignored: Piper has the one pinned voice."""
         config = self._config(length_scale=self.length_scale / speed)
         for chunk in self.voice.synthesize(text, syn_config=config):
             yield pcm(chunk.audio_float_array)
@@ -63,7 +64,7 @@ class OmniVoiceEngine:
 
     def __init__(self, voice):
         require_files(common.OMNIVOICE_DIR, common.OMNIVOICE_FILES)
-        wav, text = voice_reference(voice)
+        wav, text = voice_reference(voice)  # fail on a missing voice before the model is loaded
         import torch
 
         if not torch.cuda.is_available():
@@ -73,11 +74,26 @@ class OmniVoiceEngine:
         self.torch = torch
         self.model = OmniVoice.from_pretrained(str(common.OMNIVOICE_DIR), device_map="cuda:0", dtype=torch.float16)
         self.sample_rate = self.model.sampling_rate
-        self.prompt = self.model.create_voice_clone_prompt(ref_audio=str(wav), ref_text=text)
+        self.voice = voice
+        self.prompts = {}
+        self.prompt = self.prepare(voice, wav, text)
 
-    def speak(self, text, speed):
+    def prepare(self, voice, wav, text):
+        """The clone prompt of a voice, made on its first use and kept."""
+        if voice not in self.prompts:
+            self.prompts[voice] = self.model.create_voice_clone_prompt(ref_audio=str(wav), ref_text=text)
+        return self.prompts[voice]
+
+    def speak(self, text, speed, voice=None):
+        """`voice` None is the voice given at load; another voice is prepared on its first use."""
+        if voice is None or voice == self.voice:
+            prompt = self.prompt
+        elif voice in self.prompts:
+            prompt = self.prompts[voice]
+        else:
+            prompt = self.prepare(voice, *voice_reference(voice))
         self.torch.manual_seed(common.SEED)
-        yield pcm(self.model.generate(text=text, language="sk", voice_clone_prompt=self.prompt, speed=speed)[0])
+        yield pcm(self.model.generate(text=text, language="sk", voice_clone_prompt=prompt, speed=speed)[0])
 
     def meta(self):
         return {

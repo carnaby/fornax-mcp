@@ -37,11 +37,13 @@ class Engine:
         self.sample_rate = 22050 if model == "piper" else 24000
         self.per_paragraph = model == "piper"
         self.calls = 0
+        with open(os.path.join(HERE, "loads.jsonl"), "a", encoding="utf-8") as f:
+            f.write(json.dumps({"model": model, "voice": voice}) + chr(10))
 
-    def speak(self, text, speed):
+    def speak(self, text, speed, voice=None):
         self.calls += 1
         with open(os.path.join(HERE, "calls.jsonl"), "a", encoding="utf-8") as f:
-            f.write(json.dumps({"model": self.model, "voice": self.voice, "text": text, "speed": speed}, ensure_ascii=False) + chr(10))
+            f.write(json.dumps({"model": self.model, "voice": voice or self.voice, "text": text, "speed": speed}, ensure_ascii=False) + chr(10))
         if B.get("fail_at") == self.calls:
             raise OutOfMemoryError("CUDA out of memory. Tried to allocate 2.00 GiB")
         n = round(len(text) * 0.01 * self.sample_rate)
@@ -101,4 +103,9 @@ def make_pack(root, behavior=None):
 
 def calls(root):
     path = Path(root) / "fakes" / "calls.jsonl"
+    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()] if path.exists() else []
+
+
+def loads(root):
+    path = Path(root) / "fakes" / "loads.jsonl"
     return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()] if path.exists() else []
