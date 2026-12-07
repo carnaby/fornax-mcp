@@ -21,6 +21,10 @@ show.
         blender: C:\Program Files\Blender Foundation\Blender 4.5\blender.exe     # Linux: /usr/bin/blender
         ffmpeg: C:\ffmpeg\bin\ffmpeg.exe                                          # Linux: /usr/bin/ffmpeg
 
+On Linux, Eevee needs a GPU context too. A worker running as a system service has no display: Blender then needs a
+GPU driver with EGL, or a display it can open (an X server, a virtual one too). Without either, the check says
+`Eevee unavailable` and `fornax doctor render` gives the reason; Cycles needs neither.
+
 ## Install
 
     fornax types install render
