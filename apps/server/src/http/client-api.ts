@@ -50,7 +50,8 @@ export const clientRoutes: FastifyPluginAsync<RouteDeps> = async (app, deps) => 
   const submitSchema = z.strictObject({
     type: z.string().min(1).max(40),
     params: z.record(z.string(), z.unknown()).default({}),
-    inputs: z.record(z.string(), z.string().min(1).max(40)).default({}),
+    // Spec 17 § 3.1: a file_id, or job:<job_id>:<output name> (an output name is up to 200 characters).
+    inputs: z.record(z.string(), z.string().min(1).max(240)).default({}),
     priority: priorityInput.optional(),
     group: z.string().regex(GROUP).nullable().default(null),
     agent: z.string().max(200).nullable().default(null),

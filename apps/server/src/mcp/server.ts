@@ -90,7 +90,9 @@ export function buildMcpServer(ctx: McpContext): McpServer {
       inputSchema: z.strictObject({
         type: z.string().min(1).max(40).describe('A type name from list_job_types.'),
         params: z.record(z.string(), z.unknown()).default({}).describe("Parameters as the type's schema describes them."),
-        inputs: z.record(z.string(), z.string().min(1).max(40)).default({}).describe('Input name to file_id from create_upload, after the upload finished.'),
+        inputs: z
+          .record(z.string(), z.string().min(1).max(240)).default({})
+          .describe('inputs maps each input name to a file_id from create_upload, or to an output of your own succeeded job as job:<job_id>:<output name> (no download and upload needed).'),
         priority: priorityInput.optional().describe("high, normal or idle (low is taken as normal); without it the type's default_priority."),
         group: z.string().regex(GROUP).optional().describe('A label for related jobs (e.g. one per animation), to find them with list_jobs.'),
         agent: z

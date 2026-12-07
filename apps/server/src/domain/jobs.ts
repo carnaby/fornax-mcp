@@ -34,6 +34,40 @@ export type SubmitInput = {
   agent?: string | null;
 };
 
+const JOB_REFERENCE = 'job:';
+
+/**
+ * Spec 17 § 3.1: an input value `job:<job_id>:<output name>` names an output of a job; the job id runs up to the second
+ * `:`, the output name is the rest (it may hold `/` and `:`). Null for anything else, e.g. a file_id (a ULID).
+ */
+export function parseJobReference(value: string): { jobId: string; output: string } | null {
+  if (!value.startsWith(JOB_REFERENCE)) return null;
+  const rest = value.slice(JOB_REFERENCE.length);
+  const colon = rest.indexOf(':');
+  return colon < 0 ? { jobId: rest, output: '' } : { jobId: rest.slice(0, colon), output: rest.slice(colon + 1) };
+}
+
+type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
+
+/** The file an input value names: an upload of the owner's, or (spec 17 § 3.1) an output of the owner's succeeded job. */
+function inputFile(tx: Tx, owner: string, value: string) {
+  const ref = parseJobReference(value);
+  if (!ref) {
+    const file = tx.select().from(files).where(and(eq(files.id, value), eq(files.ownerTokenId, owner), eq(files.kind, 'input'))).get();
+    if (!file) throw notFound(`file ${value} not found`);
+    return file;
+  }
+  const job = tx.select().from(jobs).where(and(eq(jobs.id, ref.jobId), eq(jobs.ownerTokenId, owner))).get();
+  if (!job) throw notFound(`job ${ref.jobId} not found`);
+  if (job.state !== 'succeeded') throw unprocessable(`job ${ref.jobId} has not succeeded (state ${job.state})`);
+  const fileId = job.manifest?.outputs.find((o) => o.name === ref.output)?.file_id;
+  const file = fileId
+    ? tx.select().from(files).where(and(eq(files.id, fileId), eq(files.ownerTokenId, owner), eq(files.kind, 'output'))).get()
+    : undefined;
+  if (!file) throw unprocessable(`job ${ref.jobId} has no output ${ref.output}`);
+  return file;
+}
+
 export function submitJob(db: Db, config: Config, owner: string, input: SubmitInput, now: Date): JobRow {
   const contract = getOfferedType(db, input.type);
   if (!contract) throw unprocessable(`job type ${input.type} is not offered now; list_job_types shows what is`);
@@ -57,17 +91,18 @@ export function submitJob(db: Db, config: Config, owner: string, input: SubmitIn
   return db.transaction((tx) => {
     const inputs: Record<string, string> = {};
     for (const [name, spec] of Object.entries(contract.inputs)) {
-      const id = given[name];
-      if (!id) {
+      const value = given[name];
+      if (!value) {
         if (spec.required) throw unprocessable(`input ${name} is required`);
         continue;
       }
-      const file = tx.select().from(files).where(and(eq(files.id, id), eq(files.ownerTokenId, owner), eq(files.kind, 'input'))).get();
-      if (!file) throw notFound(`file ${id} not found`);
+      const file = inputFile(tx, owner, value);
       if (!spec.extensions.includes(extname(file.name).toLowerCase())) throw unprocessable(`input ${name} must be one of ${spec.extensions.join(', ')}`);
       if (file.size > spec.max_mb * 1024 * 1024) throw unprocessable(`input ${name} is larger than ${spec.max_mb} MB`);
-      inputs[name] = id;
+      inputs[name] = file.id;
     }
+    // A reference resolves to a file id: the same output twice is one file as two inputs too.
+    if (new Set(Object.values(inputs)).size !== Object.values(inputs).length) throw unprocessable('one file cannot be two inputs');
     const [open] = tx.select({ n: count() }).from(jobs).where(and(eq(jobs.ownerTokenId, owner), inArray(jobs.state, ['queued', 'running']))).all();
     if ((open?.n ?? 0) >= config.limits.maxQueuedPerToken) throw tooMany(`at most ${config.limits.maxQueuedPerToken} jobs may wait or run per token`);
     const row: JobRow = {

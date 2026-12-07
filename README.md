@@ -118,12 +118,14 @@ running job of yours back to the queue, or with `idle: true` back as idle; it st
 changes. While a job waits, `note` says why in one sentence (the worker is offline, the type is not offered, other
 programs hold the GPU, or the jobs ahead of it).
 
-One `file_id` from `create_upload` can be the input of several of your jobs; a file no job uses is deleted after
-24 hours (`FORNAX_ORPHAN_UPLOAD_HOURS`). A finished job's `get_job` lists its outputs 20 at a time (`outputs_offset`
-for the next ones) and gives `archive_url`, a link valid 24 hours to one ZIP of all outputs and the log (`null` until
-there are outputs). `get_output` returns an image as a preview plus a download link, a text or JSON output as text in
-parts (`max_bytes`, up to 60 kB; pass `next_offset` as `offset` for the next part; a log without `offset` starts with
-its end), and anything else as a download link valid 24 hours.
+One `file_id` from `create_upload` can be the input of several of your jobs; a file no job uses is deleted after 24
+hours (`FORNAX_ORPHAN_UPLOAD_HOURS`). An input can also name an output of your own succeeded job as
+`job:<job_id>:<output name>` (e.g. `{"audio": "job:<tts job_id>:speech.wav"}` for `transcribe` after `tts`), with no
+download and upload; it must fit the input's extensions and size limit like an uploaded file. A finished job's `get_job`
+lists its outputs 20 at a time (`outputs_offset` for the next ones) and gives `archive_url`, a link valid 24 hours to
+one ZIP of all outputs and the log (`null` until there are outputs). `get_output` returns an image as a preview plus a
+download link, a text or JSON output as text in parts (`max_bytes`, up to 60 kB; pass `next_offset` as `offset` for the
+next part; a log without `offset` starts with its end), and anything else as a download link valid 24 hours.
 
 ### REST API
 
@@ -134,7 +136,7 @@ All with `Authorization: Bearer <token>`:
 | `GET /api/types` | offered job types with their schemas |
 | `POST /api/files?name=<file name>` | upload a file (streamed body) → `{id, name, size, …}` (`id` is the file id for `inputs`) |
 | `POST /api/uploads` | a one-time upload link (`PUT /api/uploads/<signed>`, no token) |
-| `POST /api/jobs` | submit `{type, params, inputs, priority?, group?, agent?, callback_url?}`; `priority` is `high`, `normal` or `idle` (`low` is taken as `normal`), without it the type's `default_priority`; `agent` is the name other agents reach you by (at most 80 characters: ASCII letters and digits, space and `. _ : / -`, not starting with `-` or a space, not ending with a space), shown to every client |
+| `POST /api/jobs` | submit `{type, params, inputs, priority?, group?, agent?, callback_url?}`; `priority` is `high`, `normal` or `idle` (`low` is taken as `normal`), without it the type's `default_priority`; `agent` is the name other agents reach you by (at most 80 characters: ASCII letters and digits, space and `. _ : / -`, not starting with `-` or a space, not ending with a space), shown to every client; an `inputs` value is a file id or `job:<job_id>:<output name>`, an output of your own succeeded job |
 | `GET /api/jobs`, `GET /api/jobs/:id` | list, details, outputs, result page link; one job also has `worker` and `note` (why it waits) |
 | `GET /api/jobs/:id?wait=25&change=<change>` | answers as soon as the job's `change` differs (at the latest after `wait` seconds, at most 30): wait instead of polling |
 | `POST /api/jobs/:id/cancel` | cancel |
