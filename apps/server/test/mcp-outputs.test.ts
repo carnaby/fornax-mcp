@@ -72,6 +72,49 @@ describe('list_jobs (spec 13 § 5.2)', () => {
   });
 });
 
+describe('MCP job views shorten arrays of objects in params', () => {
+  const dialogContract = {
+    name: 'dialog',
+    version: 1,
+    description: 'Speak a dialogue.',
+    inputs: {},
+    params: {
+      type: 'object', additionalProperties: false,
+      properties: {
+        voice: { enum: ['alice', 'bob'] },
+        tags: { type: 'array', items: { type: 'string', maxLength: 10 }, maxItems: 4 },
+        segments: {
+          type: 'array', maxItems: 20,
+          items: { type: 'object', additionalProperties: false, required: ['text'], properties: { text: { type: 'string', maxLength: 50 } } },
+        },
+      },
+    },
+    max_runtime_s: 600,
+  };
+  const params = { voice: 'alice', tags: ['x', 'y'], segments: Array.from({ length: 8 }, (_, i) => ({ text: `line ${i}` })) };
+
+  async function submitted() {
+    announce(t.db, [dialogContract], t.clock.now);
+    const alice = issueToken(t.db, 'alice');
+    const res = await t.app.inject({ method: 'POST', url: '/api/jobs', headers: { authorization: `Bearer ${alice}` }, payload: { type: 'dialog', params } });
+    expect(res.statusCode).toBe(201);
+    return { alice, id: res.json().id as string, client: await mcp.connect('/mcp', bearerHeader(alice)) };
+  }
+
+  test('get_job and list_jobs show "<N> items"; scalars and arrays of scalars stay', async () => {
+    const { id, client } = await submitted();
+    const shown = { voice: 'alice', tags: ['x', 'y'], segments: '8 items' };
+    expect((await callJson(client, 'get_job', { job_id: id })).params).toEqual(shown);
+    expect((await callJson(client, 'list_jobs')).jobs[0].params).toEqual(shown);
+  });
+
+  test('REST keeps the full params', async () => {
+    const { alice, id } = await submitted();
+    expect((await t.app.inject({ method: 'GET', url: `/api/jobs/${id}`, headers: { authorization: `Bearer ${alice}` } })).json().params).toEqual(params);
+    expect((await t.app.inject({ method: 'GET', url: '/api/jobs', headers: { authorization: `Bearer ${alice}` } })).json().jobs[0].params).toEqual(params);
+  });
+});
+
 describe('REST is unchanged (spec 13 § 5.4)', () => {
   test('REST keeps the full output list', async () => {
     const { alice, id } = await finishedWith(45);

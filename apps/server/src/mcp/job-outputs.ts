@@ -22,3 +22,11 @@ export function outputsSummary<T extends WithOutputs>(view: T) {
   const { outputs, ...rest } = view;
   return { ...rest, outputs_total: outputs === null ? null : outputs.length, outputs_bytes: outputs === null ? null : bytesOf(outputs) };
 }
+
+const isObjectArray = (v: unknown): v is unknown[] => Array.isArray(v) && v.some((item) => typeof item === 'object' && item !== null);
+
+/** MCP answers show a param holding an array of objects (tts segments, up to MBs) as "<N> items"; REST keeps it whole. */
+export function shortParams<T extends { params: Record<string, unknown> }>(view: T): T {
+  const params = Object.fromEntries(Object.entries(view.params).map(([k, v]) => [k, isObjectArray(v) ? `${v.length} items` : v]));
+  return { ...view, params };
+}

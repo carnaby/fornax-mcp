@@ -13,7 +13,7 @@ import type { Identity } from '../domain/tokens.js';
 import { workerOnline } from '../domain/worker-state.js';
 import type { RouteDeps } from '../http/deps.js';
 import { archiveUrl, resultUrl } from '../http/links.js';
-import { OUTPUTS_PAGE, outputsSummary, pageOutputs } from './job-outputs.js';
+import { OUTPUTS_PAGE, outputsSummary, pageOutputs, shortParams } from './job-outputs.js';
 import { outputBlocks } from './output.js';
 import { createUploadDescription, serverInstructions, TOOL_DESCRIPTIONS as D, TOOL_TITLES as T } from './text.js';
 import type { Block, ToolResult } from './types.js';
@@ -134,7 +134,7 @@ export function buildMcpServer(ctx: McpContext): McpServer {
       runJson(ctx, async (me) => {
         const read = () => {
           const row = getOwnJob(db, me.tokenId, job_id);
-          return { ...jobDetail(db, deps.config, row, deps.clock()), result_url: resultUrl(deps, row), archive_url: archiveUrl(deps, row) };
+          return { ...shortParams(jobDetail(db, deps.config, row, deps.clock())), result_url: resultUrl(deps, row), archive_url: archiveUrl(deps, row) };
         };
         // The request's signal ends the wait when the client cancels or the connection closes. The change is the job's
         // own (computed before paging), so every page of the same job waits the same way.
@@ -171,7 +171,7 @@ export function buildMcpServer(ctx: McpContext): McpServer {
         limit: z.number().int().min(1).max(200).default(20),
       }),
     },
-    (a) => runJson(ctx, (me) => ({ jobs: listJobs(db, me.tokenId, a).map((r) => ({ ...outputsSummary(jobView(db, r)), result_url: resultUrl(deps, r) })) })),
+    (a) => runJson(ctx, (me) => ({ jobs: listJobs(db, me.tokenId, a).map((r) => ({ ...outputsSummary(shortParams(jobView(db, r))), result_url: resultUrl(deps, r) })) })),
   );
 
   server.registerTool('cancel_job', { title: T.cancel_job, description: D.cancel_job, annotations: CANCELS, inputSchema: z.strictObject({ job_id: jobId }) }, ({ job_id }) =>
