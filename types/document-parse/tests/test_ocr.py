@@ -208,6 +208,15 @@ class TokenEndsTest(unittest.TestCase):
             self.assertEqual(ends, line_by_line_ends(decode, ids, probs, byte_token)[0])
             self.assertEqual(ends[-1], len(decode(ids)))
 
+    def test_a_byte_token_is_no_place_to_restart(self):
+        # A whole character in byte tokens (é) where the line reaches RESTART_TOKENS, then a cut one: the tokenizer
+        # decodes the run as a whole, so restarting after the first character's bytes would decode them apart.
+        ids = [b"a"] * (ocr.RESTART_TOKENS - 1) + [b"\xc3", b"\xa9", b"\xc5", b"x"]
+        probs = [0.9] * len(ids)
+        ends, _ = ocr.token_ends(hf_decode, ids, probs, byte_token)
+        self.assertEqual(ends, line_by_line_ends(hf_decode, ids, probs, byte_token)[0])
+        self.assertEqual(ends[-1], len(hf_decode(ids)))
+
 
 def hf_decode(ids):
     """Decodes as the tokenizers library's ByteFallback does (checked on PaddleOCR-VL's tokenizer): a run of byte tokens
