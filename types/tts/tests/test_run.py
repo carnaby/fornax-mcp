@@ -284,6 +284,12 @@ class SegmentsTest(RunCase):
                 self.assertTrue(last_line(err).startswith("tts: the card ran out of memory (OutOfMemoryError: CUDA out of memory."), err)
                 self.assertEqual(self.outputs(), [])
 
+    def test_a_segment_encoder_that_does_not_start_is_exit_1_and_leaves_nothing(self):
+        code, _, err = self.segments_job(segment_files=True, behavior={"segment_encoder_tool_error": 2})
+        self.assertEqual(code, 1, err)
+        self.assertIn("does not run (Too many open files)", last_line(err))
+        self.assertEqual(self.outputs(), [])  # neither speech.* (nor its .part) nor segments/
+
     def test_a_failed_outputs_json_write_leaves_no_segment_files(self):
         code, _, err = self.segments_job(segment_files=True, behavior={"block_outputs": str(self.out / "outputs.json")})
         self.assertEqual(code, 1)

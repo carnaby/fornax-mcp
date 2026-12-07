@@ -14,7 +14,7 @@ class EncodeError(Exception):
 
 
 class ToolError(Exception):
-    """ffmpeg does not run (run.py exits 3)."""
+    """ffmpeg does not run (run.py exits 3 for the job's own encoder, 1 for a segment file's: a retry may start it)."""
 
 
 # How long a temporary file another process still holds is tried again before it is left behind.

@@ -9,7 +9,8 @@ SECONDS_PER_CHAR = 0.01
 
 # behavior.json next to it: mode ok | unavailable | load-error | load-oom | import-error; fail_at (the n-th speak raises
 # error); prepare_bug (tts_lib.prepare raises TypeError); block_outputs (a folder in place of outputs.json);
-# missing_voice (prepare_voice of that voice raises Unavailable, as a missing clip does).
+# missing_voice (prepare_voice of that voice raises Unavailable, as a missing clip does); segment_encoder_tool_error
+# (the n-th segment file's encoder raises ToolError, as an ffmpeg that no longer starts does).
 FAKE_SYNTH = '''import array, json, math, os, sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 B = json.load(open(os.path.join(HERE, "behavior.json"), encoding="utf-8"))
@@ -26,6 +27,22 @@ if B.get("prepare_bug"):  # a bug in tts_lib: run.py must not report it as inval
         raise TypeError("unsupported operand type(s) for +: 'int' and 'str'")
 
     tts_lib.prepare = broken_prepare
+
+
+if B.get("segment_encoder_tool_error"):  # the job's own encoder starts; the n-th segment file's does not
+    import encode
+
+    class FlakyEncoder(encode.Encoder):
+        made = 0
+
+        def __init__(self, ffmpeg, sample_rate, fmt, out_dir, dest_name=None):
+            if dest_name:
+                FlakyEncoder.made += 1
+                if FlakyEncoder.made == B["segment_encoder_tool_error"]:
+                    raise encode.ToolError(f"{ffmpeg} does not run (Too many open files): check tools.ffmpeg in worker.yaml")
+            super().__init__(ffmpeg, sample_rate, fmt, out_dir, dest_name)
+
+    encode.Encoder = FlakyEncoder
 
 
 class OutOfMemoryError(RuntimeError):

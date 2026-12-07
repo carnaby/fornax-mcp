@@ -179,10 +179,7 @@ def main(argv=None):
         make_meta = lib.output_meta if request.segments is None else lib.segments_meta
         meta = make_meta(request, prepared, engine.sample_rate, duration, time.monotonic() - started, engine.meta())
         path = encoder.finish()
-    except ToolError as e:  # ffmpeg stopped running between two segments
-        undo()
-        return fail(ENVIRONMENT, str(e))
-    except EncodeError as e:
+    except (ToolError, EncodeError) as e:  # ToolError: a segment file's ffmpeg did not start after the job's own did
         undo()
         return fail(FAILED, str(e))
     except Exception as e:  # out of memory or any other failure while speaking: retried
