@@ -3,11 +3,16 @@ import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { eq } from 'drizzle-orm';
-import { afterAll, describe, expect, test } from 'vitest';
+import { Readable } from 'node:stream';
+import { afterAll, afterEach, describe, expect, test, vi } from 'vitest';
 import { files, jobs } from '../src/db/schema.js';
+import { runMaintenance } from '../src/domain/maintenance.js';
+import { revokeToken } from '../src/domain/tokens.js';
+import { FileStore } from '../src/files/store.js';
 import { resultPath } from '../src/http/links.js';
+import { sign } from '../src/http/signing.js';
 import { renderContract } from './fixtures.js';
-import { announce, issueToken, uploadFile, useTestApp } from './helpers.js';
+import { announce, issueToken, TEST_SECRET, uploadFile, useTestApp } from './helpers.js';
 import { bearerHeader, callJson, useMcp } from './mcp-helpers.js';
 
 const t = useTestApp({ limits: { maxUploadBytes: 1024 * 1024, maxOutputBytes: 16 * 1024 * 1024, maxQueuedPerToken: 50 } });
@@ -110,6 +115,74 @@ describe('the archive of a job (spec 14 § 4)', () => {
       writeFileSync(join(t.config.filesDir, row(name).id), name === 'b.txt' ? 'B' : 'CCC');
     }
     expect(t.logs.some((l) => l.includes('an output on the server does not match its record'))).toBe(true);
+  });
+
+  /** An archive link of `id` signed now, valid for an hour: for jobs get_job would give no link for. */
+  const freshLink = (id: string) => `/api/jobs/${id}/archive.zip?sig=${sign(TEST_SECRET, 'archive', id, new Date(t.clock.now.getTime() + 3_600_000))}`;
+
+  test("a deactivated owner's archive is a 404", async () => {
+    const job = await jobWith([['a.txt', 'A']]);
+    await job.complete();
+    const url = (await job.getJob()).archive_url;
+    expect((await t.app.inject({ method: 'GET', url: pathOf(url) })).statusCode).toBe(200);
+    revokeToken(t.db, 'alice');
+    const res = await t.app.inject({ method: 'GET', url: pathOf(url) });
+    expect(res.statusCode).toBe(404);
+    expect(res.json().message).toBe('the archive link is unknown or expired');
+  });
+
+  test('a job deleted by retention is a 404, even with a link that is still valid', async () => {
+    const job = await jobWith([['a.txt', 'A']]);
+    await job.complete();
+    t.clock.advance(t.config.retention.finishedMs + 1000);
+    const deps = { config: t.config, db: t.db, store: new FileStore(t.config.filesDir), clock: () => t.clock.now };
+    expect((await runMaintenance(deps)).finished).toBe(1);
+    const res = await t.app.inject({ method: 'GET', url: freshLink(job.id) });
+    expect(res.statusCode).toBe(404);
+    expect(res.json().message).toBe('the archive link is unknown or expired');
+  });
+
+  test('a job with only a log has no archive', async () => {
+    const job = await jobWith([['log.txt', 'nothing made', 'log']]);
+    await job.complete();
+    expect((await job.getJob()).archive_url).toBeNull();
+    const res = await t.app.inject({ method: 'GET', url: freshLink(job.id) });
+    expect(res.statusCode).toBe(404);
+    expect(res.json().message).toBe('the job has no outputs');
+  });
+
+  describe('a read that fails mid-stream', () => {
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
+
+    test('cuts the connection: the client gets fewer bytes than announced, never a complete-looking ZIP', async () => {
+      const job = await jobWith([['a.txt', 'A'.repeat(1000)], ['b.txt', 'B']]);
+      await job.complete();
+      const url = (await job.getJob()).archive_url;
+      const real = FileStore.prototype.openRead;
+      vi.spyOn(FileStore.prototype, 'openRead').mockImplementation(function (this: FileStore, id: string) {
+        const row = t.db.select().from(files).where(eq(files.id, id)).get()!;
+        if (row.name !== 'b.txt') return real.call(this, id);
+        // A disk error after the first entry went out.
+        const failing = new Readable({ read() {} });
+        setImmediate(() => failing.destroy(new Error('disk read failed')));
+        return failing as ReturnType<FileStore['openRead']>;
+      });
+      t.quietLogs();
+      // get_job above already made the app listen (MCP over real HTTP).
+      const port = (t.app.server.address() as { port: number }).port;
+      const res = await fetch(`http://127.0.0.1:${port}${pathOf(url)}`);
+      expect(res.status).toBe(200); // the headers went out before the read failed
+      const announced = Number(res.headers.get('content-length'));
+      let got = 0;
+      const body = (async () => {
+        for await (const chunk of res.body!) got += chunk.length;
+      })();
+      await expect(body).rejects.toThrow();
+      expect(got).toBeGreaterThan(1000);
+      expect(got).toBeLessThan(announced);
+    });
   });
 
   test('the result page links the archive', async () => {
