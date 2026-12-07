@@ -171,7 +171,7 @@ times and stops the process it started, and a launcher would end at once while t
 | `upscale` | short clips to 1080p or 1440p with SeedVR2; BT.601 colour only; guards around the GPU (memory cap, VRAM watchdog, time limit) | one NVIDIA GPU with 16 GB, Python 3.10+ (for the setup), ffmpeg and ffprobe, about 13 GB of disk |
 | `tts` | Slovak text to speech: Piper on the CPU or OmniVoice on the GPU; voices shipped in the pack | an NVIDIA GPU, Python 3.10+ (for the setup), ffmpeg, about 11 GB of disk |
 | `document-parse` | Markdown and Docling JSON from PDFs, Office files and images (OCR with PaddleOCR-VL); optionally blocks.json with the words OCR was unsure of marked | an NVIDIA GPU with CUDA 12.8, Python 3.10+ (for the setup), about 10 GB of disk |
-| `render` | Blender Cycles frames with JPEG previews | Blender 4.2+, a GPU Cycles supports, a self-contained .blend (packed resources) |
+| `render` | frames of a Blender scene with Cycles or Eevee, with JPEG previews; optionally an H.264 video of them | Blender 4.2+, a GPU Cycles supports, ffmpeg with libx264, a self-contained .blend (packed resources) |
 | `lease` | holds the GPU for a program that `fornax lease` runs on the worker PC (see the README); renders nothing | nothing: it runs on the worker's own Node.js |
 
 Their `setup.md` files say what is installed and how to check it. They are good examples for a new pack: `transcribe`
