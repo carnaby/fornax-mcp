@@ -21,6 +21,9 @@ ENGINES = {"cycles": "Cycles", "eevee": "Eevee"}
 DEFAULT_SAMPLES = {"cycles": 128, "eevee": 64}
 EEVEE_PROBE_LINE = "fornax-eevee: "
 EEVEE_PROBE_TIMEOUT_S = 60
+# The stderr part of a failed probe's reason: render.py logs the reason on one line, and the worker takes a job's last
+# log line (at most 300 characters) as its reason.
+PROBE_STDERR_MAX = 160
 EEVEE_REFUSED = 'Eevee does not work on this worker (list_job_types says "Eevee unavailable"); use engine cycles'
 BACKEND_LABELS = {"OPENGL": "OpenGL", "VULKAN": "Vulkan", "METAL": "Metal", "UNKNOWN": "an unknown GPU backend"}
 # types/README.md: the environment text after "fornax-environment: " is at most 200 characters; the worker cuts the end.
@@ -330,10 +333,25 @@ def remove_tree(path, wait_s=5.0):
             time.sleep(0.05)
 
 
+def last_line(path, folder, limit=PROBE_STDERR_MAX):
+    """The last non-empty line of a file, read from its last 4 kB only: whitespace collapsed, control characters
+    dropped, the folder named "<probe folder>", the start kept within limit characters. "" without one."""
+    try:
+        with open(path, "rb") as f:
+            f.seek(max(0, f.seek(0, os.SEEK_END) - 4096))
+            text = f.read().decode("utf-8", errors="replace")
+    except OSError:
+        return ""
+    lines = [" ".join("".join(c for c in line if c.isprintable() or c.isspace()).split()) for line in text.splitlines()]
+    line = next((line for line in reversed(lines) if line), "").replace(folder, "<probe folder>")
+    return line if len(line) <= limit else line[:limit - 3] + "..."
+
+
 def probe_eevee(blender, script, timeout_s=EEVEE_PROBE_TIMEOUT_S, make_args=eevee_probe_args):
     """Spec 15 § 3.1: an Eevee test render in its own Blender process (a crash there must not end the caller).
-    (backend, None) when it worked, (None, reason) otherwise; the reason names no path and no tool output.
-    The probe's folder (its frame and stdout) is removed in every case; without one (an unwritable temp folder)
+    (backend, None) when it worked, (None, reason) otherwise; the reason names no path. A render that failed adds the
+    last line of its stderr (last_line), so fornax doctor shows why, e.g. that no GPU context could be made.
+    The probe's folder (its frame, stdout and stderr) is removed in every case; without one (an unwritable temp folder)
     Eevee is unavailable, and the check still succeeds for Cycles."""
     try:
         tmp = tempfile.mkdtemp(prefix="fornax-eevee-")
@@ -341,11 +359,11 @@ def probe_eevee(blender, script, timeout_s=EEVEE_PROBE_TIMEOUT_S, make_args=eeve
         return None, f"no temporary folder for the test render ({type(e).__name__})"
     try:
         stdout = os.path.join(tmp, "stdout.txt")
-        # stdout to a file, not a pipe: a grandchild that outlives a kill cannot block reading a pipe.
+        stderr = os.path.join(tmp, "stderr.txt")
+        # stdout and stderr to files, not pipes: a grandchild that outlives a kill cannot block reading a pipe.
         try:
-            with open(stdout, "wb") as out:
-                p = subprocess.Popen(make_args(blender, script, tmp), stdin=subprocess.DEVNULL, stdout=out,
-                                     stderr=subprocess.DEVNULL)
+            with open(stdout, "wb") as out, open(stderr, "wb") as err:
+                p = subprocess.Popen(make_args(blender, script, tmp), stdin=subprocess.DEVNULL, stdout=out, stderr=err)
         except OSError as e:
             return None, f"Blender does not run ({type(e).__name__})"
         try:
@@ -354,7 +372,8 @@ def probe_eevee(blender, script, timeout_s=EEVEE_PROBE_TIMEOUT_S, make_args=eeve
             kill_tree(p)
             return None, f"the test render did not finish within {timeout_s:g} s"
         if code != 0:
-            return None, f"the test render ended with exit code {code}"
+            tail = last_line(stderr, tmp)
+            return None, f"the test render ended with exit code {code}" + (f": {tail}" if tail else "")
         with open(stdout, encoding="utf-8", errors="replace") as f:
             backend = probe_result(f.read())
         return (backend, None) if backend else (None, "the test render gave no result")

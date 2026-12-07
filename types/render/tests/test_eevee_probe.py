@@ -79,6 +79,34 @@ class Probe(unittest.TestCase):
         self.assertNotIn("exit code 0", reason)
         self.assertProbeFolderGone()
 
+    def test_a_failing_probe_names_the_last_line_of_its_stderr(self):
+        """fornax doctor shows the reason: "failed to create GPU context" says more than an exit code."""
+        make_args = self.fake("""
+            import sys
+            sys.stderr.write("Read blend: factory startup\\n")
+            sys.stderr.write("Error:\\tfailed to create GPU context\\x07\\n\\n   \\n")
+            sys.exit(1)
+        """)
+        self.assertEqual(probe_eevee("blender", "probe.py", make_args=make_args),
+                         (None, "the test render ended with exit code 1: Error: failed to create GPU context"))
+        self.assertProbeFolderGone()
+
+    def test_the_stderr_part_of_the_reason_is_short_and_names_no_probe_folder(self):
+        make_args = self.fake("""
+            import os, sys
+            sys.stderr.write("x" * 100000 + "\\n")
+            sys.stderr.write("cannot write " + os.path.join(sys.argv[1], "probe.png") + " " + "y" * 1000 + "\\n")
+            sys.exit(5)
+        """)
+        backend, reason = probe_eevee("blender", "probe.py", make_args=make_args)
+        self.assertIsNone(backend)
+        self.assertTrue(reason.startswith("the test render ended with exit code 5: cannot write <probe folder>"), reason)
+        self.assertTrue(reason.endswith("y..."), reason)
+        self.assertLessEqual(len(reason), 220)
+        self.assertNotIn(self.seen[0], reason)
+        self.assertNotIn("\n", reason)
+        self.assertProbeFolderGone()
+
     def test_exit_0_without_the_line_gives_no_result(self):
         make_args = self.fake("""
             print("Blender 5.2.2")
