@@ -83,18 +83,32 @@ export async function runMaintenance(deps: RouteDeps) {
   let unavailable = 0;
   for (const j of gone) if (finishJob(db, j, { state: 'failed', error: TYPE_UNAVAILABLE }, now)) unavailable++;
 
-  const old = db
-    .select({ id: jobs.id })
-    .from(jobs)
-    .where(and(inArray(jobs.state, ['succeeded', 'failed', 'canceled']), lt(jobs.finishedAt, ago(now, r.finishedMs))))
-    .all()
-    .map((x) => x.id);
-  if (old.length) {
-    diskErrors += (await deleteFiles(deps, db.select().from(files).where(inArray(files.jobId, old)).all())).failed;
-    db.delete(jobInputs).where(inArray(jobInputs.jobId, old)).run();
-    db.delete(webhookDeliveries).where(inArray(webhookDeliveries.jobId, old)).run();
-    db.delete(jobs).where(inArray(jobs.id, old)).run();
-  }
+  // One transaction before any await: the old jobs' rows are gone before a submit_job could name one of their outputs.
+  // Spec 17 § 3.2: an output a job outside the old ones holds as its input stays, as an input of its owner; the orphan
+  // rule below takes it once no job holds it.
+  const { old, doomed } = db.transaction((tx) => {
+    const old = tx
+      .select({ id: jobs.id })
+      .from(jobs)
+      .where(and(inArray(jobs.state, ['succeeded', 'failed', 'canceled']), lt(jobs.finishedAt, ago(now, r.finishedMs))))
+      .all()
+      .map((x) => x.id);
+    if (!old.length) return { old, doomed: [] };
+    tx.update(files)
+      .set({ kind: 'input', jobId: null })
+      .where(and(
+        inArray(files.jobId, old),
+        eq(files.kind, 'output'),
+        sql`exists (select 1 from ${jobInputs} where ${jobInputs.fileId} = ${files.id} and ${notInArray(jobInputs.jobId, old)})`,
+      ))
+      .run();
+    const doomed = tx.select().from(files).where(inArray(files.jobId, old)).all();
+    tx.delete(jobInputs).where(inArray(jobInputs.jobId, old)).run();
+    tx.delete(webhookDeliveries).where(inArray(webhookDeliveries.jobId, old)).run();
+    tx.delete(jobs).where(inArray(jobs.id, old)).run();
+    return { old, doomed };
+  });
+  if (doomed.length) diskErrors += (await deleteFiles(deps, doomed)).failed;
 
   // Spec 14 § 2.3: an input no job holds goes once it is older than the orphan period (never used, or its last job is
   // gone). One guarded statement: a file a job takes meanwhile is no longer matched and keeps its disk file.

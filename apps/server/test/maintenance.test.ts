@@ -1,13 +1,14 @@
 import { existsSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { generateToken } from '@fornax/protocol';
+import { eq } from 'drizzle-orm';
 import { describe, expect, test } from 'vitest';
 import { files, jobInputs, jobs, tokens } from '../src/db/schema.js';
 import { runMaintenance, TYPE_UNAVAILABLE } from '../src/domain/maintenance.js';
 import { claimJob } from '../src/domain/queue.js';
 import { createInvite, resolveToken } from '../src/domain/tokens.js';
 import { FileStore } from '../src/files/store.js';
-import { renderContract, transcribeContract } from './fixtures.js';
+import { renderContract, TINY_PNG, transcribeContract } from './fixtures.js';
 import { announce, issueToken, uploadFile, useTestApp } from './helpers.js';
 
 const t = useTestApp();
@@ -112,6 +113,128 @@ describe('maintenance', () => {
     const r = await runMaintenance(deps());
     expect(r).toMatchObject({ pendingTokens: 1, leases: 1 });
     expect(t.db.select().from(tokens).all().map((x) => x.name)).toEqual(['eve']);
+  });
+});
+
+// Spec 17 § 3.2: an output another job holds as its input survives its own job's retention, as an input.
+describe('retention of an output another job holds', () => {
+  const echoContract = {
+    name: 'echo',
+    version: 1,
+    description: 'Echo an audio file.',
+    inputs: { audio: { extensions: ['.wav'], max_mb: 1 } },
+    params: { type: 'object', additionalProperties: false, properties: {} },
+    max_runtime_s: 600,
+  };
+  const SPEECH = Buffer.from('RIFF speech');
+  const h = (token: string) => ({ authorization: `Bearer ${token}` });
+  const post = (token: string, payload: object) => t.app.inject({ method: 'POST', url: '/api/jobs', headers: h(token), payload });
+  const onDisk = (id: string) => existsSync(join(t.config.filesDir, id));
+
+  async function setup() {
+    announce(t.db, [echoContract], t.clock.now);
+    const worker = issueToken(t.db, 'pc', 'worker');
+    const alice = issueToken(t.db, 'alice');
+    const wh = (lease: string) => ({ ...h(worker), 'x-fornax-worker': 'gpu-pc', 'x-fornax-lease': lease });
+    const claim = async () => (await t.app.inject({ method: 'POST', url: '/api/worker/jobs/claim', headers: h(worker), payload: { wait: 0 } })).json() as { id: string; lease: string };
+    const complete = async (id: string, lease: string) =>
+      expect((await t.app.inject({ method: 'POST', url: `/api/worker/jobs/${id}/complete`, headers: h(worker), payload: { lease, outputs: {} } })).statusCode).toBe(200);
+    const echo = async (audio: string): Promise<string> => {
+      const res = await post(alice, { type: 'echo', inputs: { audio } });
+      expect(res.statusCode).toBe(201);
+      return res.json().id as string;
+    };
+    /** Alice's succeeded echo job with outputs speech.wav, other.wav, cover.png (and its server preview) and a log. */
+    const succeeded = async (): Promise<string> => {
+      const id = await echo(await uploadFile(t.app, alice, 'in.wav', 'RIFF in'));
+      const { lease } = await claim();
+      const produced = [['speech.wav', 'output', SPEECH], ['other.wav', 'output', 'RIFF other'], ['cover.png', 'output', TINY_PNG], ['log.txt', 'log', 'done']] as const;
+      for (const [name, kind, body] of produced) {
+        const res = await t.app.inject({
+          method: 'PUT', url: `/api/worker/jobs/${id}/outputs/${name}?kind=${kind}`,
+          headers: { ...wh(lease), 'content-type': 'application/octet-stream' }, payload: body,
+        });
+        expect(res.statusCode).toBe(201);
+      }
+      await complete(id, lease);
+      return id;
+    };
+    const fileOf = (job: string, name: string) => t.db.select().from(files).where(eq(files.jobId, job)).all().find((f) => f.name === name)!;
+    return { alice, wh, claim, complete, echo, succeeded, fileOf };
+  }
+
+  test('the held output becomes an input of its owner; the rest of the job goes; the input goes after its last job', async () => {
+    const s = await setup();
+    const a = await s.succeeded();
+    const produced = t.db.select().from(files).where(eq(files.jobId, a)).all();
+    expect(produced.map((f) => f.kind).sort()).toEqual(['log', 'output', 'output', 'output', 'preview']);
+    const speech = s.fileOf(a, 'speech.wav');
+    const b = await s.echo(`job:${a}:speech.wav`);
+    t.clock.advance(14 * DAY + 1);
+    // A goes; its upload (in.wav), which nothing holds any more, is the one orphan.
+    expect(await runMaintenance(deps())).toMatchObject({ finished: 1, orphans: 1, diskErrors: 0 });
+    expect((await t.app.inject({ method: 'GET', url: `/api/jobs/${a}`, headers: h(s.alice) })).statusCode).toBe(404);
+    for (const f of produced.filter((x) => x.id !== speech.id)) expect(onDisk(f.id)).toBe(false);
+    expect(t.db.select().from(files).all()).toEqual([{ ...speech, kind: 'input', jobId: null }]);
+    expect(t.db.select().from(jobInputs).all()).toEqual([{ jobId: b, fileId: speech.id }]);
+    const claimed = await s.claim();
+    expect(claimed.id).toBe(b);
+    const dl = await t.app.inject({ method: 'GET', url: `/api/worker/jobs/${b}/inputs/audio`, headers: s.wh(claimed.lease) });
+    expect(dl.statusCode).toBe(200);
+    expect(dl.rawPayload.equals(SPEECH)).toBe(true);
+    await s.complete(b, claimed.lease);
+    t.clock.advance(14 * DAY + 1);
+    // B goes, and the adopted file (created with A, so older than the orphan period) goes as an orphan in the same pass.
+    expect(await runMaintenance(deps())).toMatchObject({ finished: 1, orphans: 1, diskErrors: 0 });
+    expect(await runMaintenance(deps())).toMatchObject({ finished: 0, orphans: 0 });
+    expect(t.db.select().from(files).all()).toEqual([]);
+    expect(onDisk(speech.id)).toBe(false);
+  });
+
+  test('an output held only by another aged-out job goes with its job, not adopted', async () => {
+    const s = await setup();
+    const a = await s.succeeded();
+    const speech = s.fileOf(a, 'speech.wav');
+    const b = await s.echo(`job:${a}:speech.wav`);
+    expect((await t.app.inject({ method: 'POST', url: `/api/jobs/${b}/cancel`, headers: h(s.alice) })).statusCode).toBe(200);
+    t.clock.advance(14 * DAY + 1);
+    // The one orphan is A's upload; an adopted output would be a second one.
+    expect(await runMaintenance(deps())).toMatchObject({ finished: 2, orphans: 1, diskErrors: 0 });
+    expect(t.db.select().from(jobs).all()).toEqual([]);
+    expect(t.db.select().from(files).all()).toEqual([]);
+    expect(onDisk(speech.id)).toBe(false);
+  });
+
+  test('a reference submitted while the pass removes the job files is 404, and no held file goes', async () => {
+    const s = await setup();
+    const a = await s.succeeded();
+    const speech = s.fileOf(a, 'speech.wav');
+    const b = await s.echo(`job:${a}:speech.wav`);
+    t.clock.advance(14 * DAY + 1);
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let removals = 0;
+    class SlowStore extends FileStore {
+      override async remove(id: string): Promise<void> {
+        removals++;
+        await gate;
+        return super.remove(id);
+      }
+    }
+    const pass = runMaintenance({ ...deps(), store: new SlowStore(t.config.filesDir) });
+    // The pass waits in its first disk removal.
+    expect(removals).toBe(1);
+    const late = await post(s.alice, { type: 'echo', inputs: { audio: `job:${a}:other.wav` } });
+    expect(late.statusCode).toBe(404);
+    expect(late.json().message).toBe(`job ${a} not found`);
+    release();
+    expect(await pass).toMatchObject({ finished: 1, diskErrors: 0 });
+    expect(t.db.select().from(jobs).all().map((j) => j.id)).toEqual([b]);
+    expect(t.db.select().from(jobInputs).all()).toEqual([{ jobId: b, fileId: speech.id }]);
+    expect(t.db.select().from(files).all().map((f) => f.id)).toEqual([speech.id]);
+    expect(onDisk(speech.id)).toBe(true);
   });
 });
 
