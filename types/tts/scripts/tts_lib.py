@@ -4,6 +4,7 @@ standard library only."""
 import re
 import unicodedata
 from dataclasses import dataclass
+from pathlib import Path
 
 LIMIT_CHARS = 50_000
 CHUNK_CHARS = 400
@@ -18,6 +19,10 @@ FORMATS = {
     "opus": ("speech.opus", ("-c:a", "libopus", "-b:a", "48k", "-f", "ogg")),
     "wav": ("speech.wav", ("-c:a", "pcm_s16le", "-f", "wav")),
 }
+SEGMENT_PAUSE_S = 0.5
+MAX_SEGMENTS = 200
+SEGMENT_CHARS = 2000
+MAX_PAUSE_MS = 10_000
 UTF8_BOM = bytes([0xEF, 0xBB, 0xBF])
 UTF16_BOMS = (bytes([0xFF, 0xFE]), bytes([0xFE, 0xFF]))
 
@@ -34,6 +39,15 @@ class Request:
     speed: float
     text: str | None
     text_file: str | None
+    segments: "tuple[Segment, ...] | None" = None
+    segment_files: bool = False
+
+
+@dataclass(frozen=True)
+class Segment:
+    text: str  # stripped, not empty
+    voice: str  # already resolved: its own, else the job's, else the model's default
+    pause_s: float  # the silence before it; 0 for the first segment
 
 
 @dataclass(frozen=True)
@@ -58,10 +72,19 @@ def resolve(params, text_file):
     if text == "":
         text = None
     text_file = text_file or None
-    if text is not None and text_file:
+    segments = params.get("segments")
+    segment_files = params.get("segment_files", False)
+    if segments is not None:
+        if text is not None or text_file:
+            raise Rejected("give the text, a text_file or segments, only one of them")
+    elif segment_files:
+        raise Rejected("segment_files needs segments")
+    elif text is not None and text_file:
         raise Rejected("give the text parameter or a text_file, not both")
-    if text is None and not text_file:
+    elif text is None and not text_file:
         raise Rejected("give the text to speak: the text parameter (one line) or a text_file (.txt or .md); neither was given")
+    if segments is not None and not isinstance(segment_files, bool):
+        raise Rejected(f"segment_files must be true or false, not {segment_files!r}")
     model = params.get("model", "piper")
     if model not in VOICES:
         raise Rejected(f"unknown model {model}: use {' or '.join(VOICES)}")
@@ -81,7 +104,52 @@ def resolve(params, text_file):
         raise Rejected("speed is outside 0.5 to 2") from None
     if not 0.5 <= speed <= 2:
         raise Rejected(f"speed {speed} is outside 0.5 to 2")
-    return Request(model, voice, fmt, speed, text, text_file)
+    if segments is not None:
+        segments = resolve_segments(segments, model, voice)
+    return Request(model, voice, fmt, speed, text, text_file, segments, bool(segment_files))
+
+
+def resolve_segments(items, model, default_voice):
+    """The checked segments (Rejected with the segment's 1-based number in the message); `default_voice` is the job's
+    voice or the model's default."""
+    if not isinstance(items, list):
+        raise Rejected(f"segments must be a list, not {items!r}")
+    if not items:
+        raise Rejected("segments is empty: give at least one segment")
+    if len(items) > MAX_SEGMENTS:
+        raise Rejected(f"segments has {len(items)} items and one job takes at most {MAX_SEGMENTS}")
+    voices = VOICES[model]
+    out, total = [], 0
+    for n, item in enumerate(items, 1):
+        if not isinstance(item, dict) or "text" not in item:
+            raise Rejected(f"segment {n} must be an object with a text")
+        text = item["text"]
+        if not isinstance(text, str):
+            raise Rejected(f"segment {n}: text must be a string")
+        text = text.strip()
+        if not text:
+            raise Rejected(f"segment {n}: text is empty")
+        if len(text) > SEGMENT_CHARS:
+            raise Rejected(f"segment {n} has {len(text)} characters and a segment takes at most {SEGMENT_CHARS}")
+        total += len(text)
+        voice = item.get("voice")
+        if voice is None:
+            voice = default_voice
+        elif not isinstance(voice, str):
+            raise Rejected(f"segment {n}: voice must be a string")
+        if voice not in voices:
+            raise Rejected(f"segment {n}: {model} has no voice {voice}; its voices: {', '.join(voices)}")
+        pause_ms = item.get("pause_ms")
+        if pause_ms is None:
+            pause_s = SEGMENT_PAUSE_S
+        elif isinstance(pause_ms, bool) or not isinstance(pause_ms, int) or not 0 <= pause_ms <= MAX_PAUSE_MS:
+            raise Rejected(f"segment {n}: pause_ms must be an integer from 0 to {MAX_PAUSE_MS}")
+        else:
+            pause_s = pause_ms / 1000
+        out.append(Segment(text, voice, 0 if n == 1 else pause_s))
+    if total > LIMIT_CHARS:
+        raise Rejected(f"the segments have {total} characters and one job speaks at most {LIMIT_CHARS}: split the text into several jobs")
+    return tuple(out)
 
 
 def decode_text(data):
@@ -278,6 +346,11 @@ def output_name(fmt):
     return FORMATS[fmt][0]
 
 
+def segment_file_name(i, n, fmt):
+    """The file of segment `i` (1-based) of `n`: segments/01.mp3, numbered with at least two digits."""
+    return f"segments/{i:0{max(2, len(str(n)))}d}{Path(output_name(fmt)).suffix}"
+
+
 def encode_args(fmt, sample_rate, dest):
     """ffmpeg's arguments: float32 mono PCM at `sample_rate` on stdin, `fmt` into `dest` (spec 10 § 4.7)."""
     return ["-v", "error", "-y", "-f", "f32le", "-ar", str(sample_rate), "-ac", "1", "-i", "-", *FORMATS[fmt][1], str(dest)]
@@ -299,6 +372,20 @@ def output_meta(request, prepared, sample_rate, duration_s, seconds, engine_meta
     }
     meta.update(engine_meta)
     return meta
+
+
+def segments_meta(request, prepared, sample_rate, duration_s, seconds, engine_meta):
+    """outputs.json's meta of speech.<ext> of a segments job: the text job's, plus the number of segments and the
+    distinct voices in first-use order."""
+    meta = output_meta(request, prepared, sample_rate, duration_s, seconds, engine_meta)
+    meta["segments"] = len(request.segments)
+    meta["voices"] = ", ".join(dict.fromkeys(s.voice for s in request.segments))
+    return meta
+
+
+def segment_meta(i, voice, duration_s, characters):
+    """The meta of segment file `i` (1-based)."""
+    return {"segment": i, "voice": voice, "duration_s": round(duration_s, 2), "characters": characters}
 
 
 def one_line(text, limit=300):
