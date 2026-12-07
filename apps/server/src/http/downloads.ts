@@ -1,7 +1,7 @@
 import { stat } from 'node:fs/promises';
 import { basename } from 'node:path';
 import type { FastifyPluginAsync, FastifyReply } from 'fastify';
-import { notFound } from '../domain/errors.js';
+import { DomainError, notFound } from '../domain/errors.js';
 import type { FileRow } from '../domain/files.js';
 import { getOwnJob } from '../domain/jobs.js';
 import { archiveFiles, downloadableFile } from '../domain/outputs.js';
@@ -9,6 +9,8 @@ import { type ZipEntry, zipSize, zipStream } from '../files/zip.js';
 import { authorize, bearerOf } from './auth.js';
 import type { RouteDeps } from './deps.js';
 import { fileOfDownloadLink, jobOfArchiveLink } from './links.js';
+
+const MISMATCH = 'an output on the server does not match its record';
 
 /**
  * GET /api/jobs/:id/outputs/*: with a client token (the owner's job only), or without a token through a signed
@@ -38,7 +40,13 @@ export const downloadRoutes: FastifyPluginAsync<RouteDeps> = async (app, deps) =
     const rows = archiveFiles(deps.db, job);
     for (const row of rows) {
       // Checked before the first byte: a 200 with a ZIP cut short would look complete to a client.
-      if (!row || !(await stat(deps.store.pathOf(row.id)).then(() => true, () => false))) throw notFound('an output is no longer on the server');
+      const size = row ? await stat(deps.store.pathOf(row.id)).then((s) => s.size, () => null) : null;
+      if (!row || size === null) throw notFound('an output is no longer on the server');
+      if (size !== row.size) {
+        // The ZIP's length and offsets come from the records: a file of another size would break it.
+        req.log.error({ file: row.id, size, expected: row.size }, MISMATCH);
+        throw new DomainError(500, 'internal', MISMATCH);
+      }
     }
     const entries: ZipEntry[] = (rows as FileRow[]).map((f) => ({ name: f.name, size: f.size, open: () => deps.store.openRead(f.id) }));
     return reply

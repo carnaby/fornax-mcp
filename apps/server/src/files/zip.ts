@@ -80,8 +80,10 @@ export function zipStream(entries: ZipEntry[], modified: Date, opts: { zip64?: b
       let size = 0;
       for await (const chunk of e.open()) {
         const b = chunk as Buffer;
-        crc = crc32(b, crc);
         size += b.length;
+        // Stop before the extra bytes go out: they would shift every offset the central directory names.
+        if (size > e.size) throw new Error(`${e.name} has more than ${e.size} bytes`);
+        crc = crc32(b, crc);
         yield b;
       }
       if (size !== e.size) throw new Error(`${e.name} has ${size} bytes, not ${e.size}`);

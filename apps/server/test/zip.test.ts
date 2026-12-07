@@ -74,6 +74,17 @@ describe('zipStream (spec 14 § 4.2)', () => {
     const short: ZipEntry = { name: 'a.bin', size: 10, open: () => Readable.from([Buffer.from('abc')]) };
     await expect(collect(zipStream([short], modified))).rejects.toThrow('a.bin has 3 bytes, not 10');
   });
+
+  test('an entry longer than its size fails the stream before any extra byte goes out', async () => {
+    const long: ZipEntry = { name: 'a.bin', size: 3, open: () => Readable.from([Buffer.from('ab'), Buffer.from('cdEXTRA')]) };
+    const sent: Buffer[] = [];
+    const run = async () => {
+      for await (const c of zipStream([long], modified)) sent.push(c as Buffer);
+    };
+    await expect(run()).rejects.toThrow('a.bin has more than 3 bytes');
+    expect(Buffer.concat(sent).includes('EXTRA')).toBe(false);
+    expect(Buffer.concat(sent).includes('cd')).toBe(false);
+  });
 });
 
 describe('needsZip64', () => {

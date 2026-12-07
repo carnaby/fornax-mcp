@@ -95,6 +95,23 @@ describe('the archive of a job (spec 14 § 4)', () => {
     expect(res.json().message).toBe('an output is no longer on the server');
   });
 
+  test('a disk file of another size than its record is refused before anything is sent', async () => {
+    const job = await jobWith([['a.txt', 'A'], ['b.txt', 'B'], ['c.txt', 'CCC']]);
+    await job.complete();
+    const url = (await job.getJob()).archive_url;
+    const row = (name: string) => t.db.select().from(files).where(eq(files.name, name)).get()!;
+    t.quietLogs();
+    for (const [name, body] of [['b.txt', 'B and more'], ['c.txt', 'C']] as const) {
+      writeFileSync(join(t.config.filesDir, row(name).id), body);
+      const res = await t.app.inject({ method: 'GET', url: pathOf(url) });
+      expect(res.statusCode, name).toBe(500);
+      expect(res.headers['content-type'], name).toMatch(/^application\/json/);
+      expect(res.json().message, name).toBe('an output on the server does not match its record');
+      writeFileSync(join(t.config.filesDir, row(name).id), name === 'b.txt' ? 'B' : 'CCC');
+    }
+    expect(t.logs.some((l) => l.includes('an output on the server does not match its record'))).toBe(true);
+  });
+
   test('the result page links the archive', async () => {
     const job = await jobWith([['a.txt', 'A']]);
     await job.complete();
