@@ -111,9 +111,13 @@ describe('runLease', () => {
       await waitFor(() => l.lines.some((x) => x.includes('the lease started')), 5000, 'the start');
       s.set({ high_waiting: 1, high_waiting_first: first('alice', 'tok') });
       await waitFor(() => l.lines.some((x) => x.includes('high-priority')), 5000, 'the first line');
+      const polls = () => s.calls.filter((c) => c === 'job').length;
+      const seen = polls();
       s.set({ high_waiting: 2, high_waiting_first: first('alice', 'tok') });
+      await waitFor(() => polls() > seen, 5000, 'the view with 2');
+      const seen2 = polls();
       s.set({ high_waiting: 0, high_waiting_first: null });
-      await waitFor(() => s.calls.filter((c) => c === 'job').length >= 4, 5000, 'the polls');
+      await waitFor(() => polls() > seen2, 5000, 'the view with 0');
       s.set({ high_waiting: 1, high_waiting_first: first(null, 'bob') });
       await waitFor(() => l.lines.filter((x) => x.includes('high-priority')).length === 2, 5000, 'the second line');
       s.set({ state: 'canceled', finished_at: LATER });
