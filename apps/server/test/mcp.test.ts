@@ -223,11 +223,11 @@ describe('the job tools', () => {
     expect(own).toEqual({
       queued: 0, idle: 0, running: 1, paused: false,
       worker: { online: true, last_seen: expect.any(String), waiting: null },
-      current: { type: 'render', agent: null, owner: 'alice', label: null, progress: 0.5, progress_message: 'half', started_at: expect.any(String) },
+      current: { type: 'render', agent: null, owner: 'alice', label: null, progress: 0.5, progress_message: 'half', started_at: expect.any(String), ends_by: null },
       ahead: [],
     });
     const foreign = await callJson(await mcp.connect('/mcp', bearerHeader(eve)), 'queue_status');
-    expect(foreign.current).toEqual({ type: 'render', agent: null, owner: 'alice', label: null, progress: 0.5, progress_message: null, started_at: expect.any(String) });
+    expect(foreign.current).toEqual({ type: 'render', agent: null, owner: 'alice', label: null, progress: 0.5, progress_message: null, started_at: expect.any(String), ends_by: null });
     expect((await t.app.inject({ method: 'GET', url: '/api/queue', headers: bearer(eve) })).json().current.progress_message).toBeNull();
     expect((await t.app.inject({ method: 'GET', url: '/api/queue', headers: bearer(alice) })).json().current.progress_message).toBe('half');
     // Spec 09 § 3.2: the job_id of a running job: it has no place in the queue.

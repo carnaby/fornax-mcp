@@ -11,7 +11,7 @@ import { expireLeases } from './queue.js';
 import { jobsAhead } from './queue-ahead.js';
 import { queuePaused } from './queue-control.js';
 import { IDLE } from './queue-order.js';
-import { labelOf, ownerName } from './who.js';
+import { labelOf, leaseEndsBy, ownerName } from './who.js';
 import { workerOnline } from './worker-state.js';
 
 export const TYPE_UNAVAILABLE = 'the worker has not offered this job type for too long';
@@ -180,6 +180,8 @@ export function queueStatus(db: Db, now: Date, viewer: string | null = null, job
           progress_message: running.ownerTokenId === viewer ? running.progressMessage : null,
           // Spec 05a 2.4: since when it runs (a waiting job's note says so).
           started_at: running.startedAt?.toISOString() ?? null,
+          // A lease: the latest end (start plus its minutes), else null.
+          ends_by: leaseEndsBy(running)?.toISOString() ?? null,
         }
       : null,
     ahead: jobsAhead(db, own),

@@ -22,12 +22,12 @@ test("queue status shows counts and the running job; its message only to the job
   expect(q).toEqual({
     queued: 1, idle: 0, running: 1, paused: false,
     worker: { online: true, last_seen: expect.any(String), waiting: null },
-    current: { type: 'render', agent: null, owner: 'alice', label: null, progress: 0.5, progress_message: null, started_at: t.clock.now.toISOString() },
+    current: { type: 'render', agent: null, owner: 'alice', label: null, progress: 0.5, progress_message: null, started_at: t.clock.now.toISOString(), ends_by: null },
     ahead: [{ position: 1, type: 'render', agent: null, owner: 'alice', label: null, priority: 'normal', created_at: t.clock.now.toISOString() }],
   });
   expect(JSON.stringify(q)).not.toContain(job.id);
   const own = (await t.app.inject({ method: 'GET', url: '/api/queue', headers: { authorization: `Bearer ${alice}` } })).json();
-  expect(own.current).toEqual({ type: 'render', agent: null, owner: 'alice', label: null, progress: 0.5, progress_message: 'half', started_at: t.clock.now.toISOString() });
+  expect(own.current).toEqual({ type: 'render', agent: null, owner: 'alice', label: null, progress: 0.5, progress_message: 'half', started_at: t.clock.now.toISOString(), ends_by: null });
 
   const wq = (await t.app.inject({ method: 'GET', url: '/api/worker/queue', headers: { authorization: `Bearer ${worker}` } })).json();
   expect(wq).toEqual({ queued: 1, running: 1, unavailable: [] });
@@ -60,7 +60,7 @@ test('current names the running job: agent, token, label (spec 09 § 3.2)', asyn
   await submit(bob, { params: { minutes: 5, label: 'workbench dock' }, agent: 'agent-b' });
   await claim();
   const q = (await queue(alice)).body;
-  expect(q.current).toEqual({ type: 'lease', agent: 'agent-b', owner: 'bob', label: 'workbench dock', progress: null, progress_message: null, started_at: t.clock.now.toISOString() });
+  expect(q.current).toEqual({ type: 'lease', agent: 'agent-b', owner: 'bob', label: 'workbench dock', progress: null, progress_message: null, started_at: t.clock.now.toISOString(), ends_by: new Date(t.clock.now.getTime() + 300_000).toISOString() });
   expect(q.ahead).toEqual([]);
 });
 

@@ -1,7 +1,8 @@
 import { eq } from 'drizzle-orm';
 import { expect, test } from 'vitest';
-import { tokens } from '../src/db/schema.js';
+import { jobs, tokens } from '../src/db/schema.js';
 import { jobChanges } from '../src/domain/signal.js';
+import { leaseEndsBy, runningText } from '../src/domain/who.js';
 import { leaseContract } from './fixtures.js';
 import { announce, issueToken, until, useTestApp } from './helpers.js';
 import { bearerHeader, callJson, useMcp } from './mcp-helpers.js';
@@ -77,7 +78,7 @@ test('the queue: what runs since when, or who goes next; nothing once the job ru
   expect(second.note).toBe('waiting, position 2; the worker takes the jobs ahead first');
   const claimed = (await w('POST', '/jobs/claim', { wait: 0 })).json();
   expect(claimed.id).toBe(first.id);
-  expect((await get(second.id)).note).toBe('waiting, position 1; running lease by token alice since 10:00 UTC');
+  expect((await get(second.id)).note).toBe('waiting, position 1; running lease by token alice since 10:00 UTC, ends by 10:05 UTC at the latest');
   expect(await get(first.id)).toMatchObject({ state: 'running', note: null, worker: { online: true, waiting: null } });
 });
 
@@ -133,7 +134,7 @@ test('the running job by its label and agent (spec 09 § 3.1)', async () => {
   await submit({ params: { minutes: 5, label: 'mc workbench station dock-close --at 9.5' }, agent: 'agent-station' }, bob);
   const waiting = await submit();
   await w('POST', '/jobs/claim', { wait: 0 });
-  expect((await get(waiting.id)).note).toBe('waiting, position 1; running lease "mc workbench station dock-close --at 9.5" by agent-station since 10:00 UTC');
+  expect((await get(waiting.id)).note).toBe('waiting, position 1; running lease "mc workbench station dock-close --at 9.5" by agent-station since 10:00 UTC, ends by 10:05 UTC at the latest');
 });
 
 test('without a label and an agent: the token', async () => {
@@ -142,7 +143,7 @@ test('without a label and an agent: the token', async () => {
   await submit({}, bob);
   const waiting = await submit();
   await w('POST', '/jobs/claim', { wait: 0 });
-  expect((await get(waiting.id)).note).toBe('waiting, position 1; running lease by token bob since 10:00 UTC');
+  expect((await get(waiting.id)).note).toBe('waiting, position 1; running lease by token bob since 10:00 UTC, ends by 10:05 UTC at the latest');
 });
 
 test('a deleted token leaves the by part out', async () => {
@@ -152,7 +153,7 @@ test('a deleted token leaves the by part out', async () => {
   const waiting = await submit();
   await w('POST', '/jobs/claim', { wait: 0 });
   t.db.delete(tokens).where(eq(tokens.name, 'bob')).run();
-  expect((await get(waiting.id)).note).toBe('waiting, position 1; running lease since 10:00 UTC');
+  expect((await get(waiting.id)).note).toBe('waiting, position 1; running lease since 10:00 UTC, ends by 10:05 UTC at the latest');
 });
 
 test('the longest lease sentence fits the 300 characters fornax lease shows', async () => {
@@ -164,6 +165,35 @@ test('the longest lease sentence fits the 300 characters fornax lease shows', as
   t.clock.advance(86_400_000);
   await w('GET', '/ping');
   const note = (await get(waiting.id)).note as string;
-  expect(note).toContain('since 13 Nov 10:00 UTC');
+  expect(note).toContain('since 13 Nov 10:00 UTC, ends by 13 Nov 10:05 UTC at the latest');
   expect(note.length).toBeLessThanOrEqual(300);
+});
+
+test('a lease ending tomorrow shows the date of its end', async () => {
+  const { bob, submit, get, w } = setup();
+  await w('GET', '/ping');
+  t.clock.advance(10 * 3_600_000);
+  await w('GET', '/ping');
+  await submit({ params: { minutes: 720 } }, bob);
+  const waiting = await submit();
+  await w('POST', '/jobs/claim', { wait: 0 });
+  expect((await get(waiting.id)).note).toBe('waiting, position 1; running lease by token bob since 20:00 UTC, ends by 14 Nov 08:00 UTC at the latest');
+});
+
+test('a lease row without minutes keeps the old sentence', async () => {
+  const { bob, submit, get, w } = setup();
+  await w('GET', '/ping');
+  const lease = await submit({}, bob);
+  const waiting = await submit();
+  await w('POST', '/jobs/claim', { wait: 0 });
+  t.db.update(jobs).set({ params: { label: 'x' } }).where(eq(jobs.id, lease.id)).run();
+  expect((await get(waiting.id)).note).toBe('waiting, position 1; running lease "x" by token bob since 10:00 UTC');
+});
+
+test('a running job that is not a lease keeps the old sentence', () => {
+  const r = { type: 'render', params: { minutes: 120 }, agent: 'agent-r', ownerTokenId: 'none', startedAt: t.clock.now };
+  expect(runningText(t.db, r, t.clock.now, 'UTC')).toBe('running render by agent-r since 10:00 UTC');
+  expect(leaseEndsBy(r)).toBeNull();
+  expect(leaseEndsBy({ type: 'lease', params: { minutes: 1.5 }, startedAt: t.clock.now })).toBeNull();
+  expect(leaseEndsBy({ type: 'lease', params: { minutes: 120 }, startedAt: t.clock.now })?.toISOString()).toBe(new Date(t.clock.now.getTime() + 7_200_000).toISOString());
 });

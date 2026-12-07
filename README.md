@@ -145,7 +145,7 @@ All with `Authorization: Bearer <token>`:
 | `POST /api/jobs/:id/requeue` | body `{"idle":false}` or `{"idle":true}`; a running job of yours back to the queue (or to Idle); it starts again from the beginning |
 | `GET /api/jobs/:id/outputs/<name>` | download (or with a signed `?sig=` link, no token) |
 | `GET /api/jobs/:id/archive.zip?sig=<signed>` | all outputs and the log as one ZIP (stored, ZIP64 when needed); only through the signed link, no token: `archive_url` of the MCP `get_job` or "Download all (.zip)" on the result page, valid 24 hours |
-| `GET /api/queue` | queue summary: counts, the running job (`current`, with `agent`, `owner`, `label`) and `ahead`, the waiting jobs in queue order (at most 20) with who submitted them; `?job_id=<your job>` lists only the jobs before it, and `ahead` is `null` when that job has no place in the queue (it runs, has finished, is idle or its type is not offered) |
+| `GET /api/queue` | queue summary: counts, the running job (`current`, with `agent`, `owner`, `label`, and `ends_by` for a lease) and `ahead`, the waiting jobs in queue order (at most 20) with who submitted them; `?job_id=<your job>` lists only the jobs before it, and `ahead` is `null` when that job has no place in the queue (it runs, has finished, is idle or its type is not offered) |
 
 Another client's job or file answers `404`.
 

@@ -17,7 +17,14 @@ export function byText(agent: string | null, owner: string | null): string {
   return owner ? `by token ${owner}` : '';
 }
 
-/** Spec 09 § 3.1: 'running lease "<label>" by <who> since <time>'. */
+/** When a running lease ends at the latest: start plus params.minutes; null for other types or without an integer minutes. */
+export function leaseEndsBy(r: { type: string; params: Record<string, unknown>; startedAt: Date | null }): Date | null {
+  const minutes = r.params.minutes;
+  if (r.type !== 'lease' || r.startedAt === null || typeof minutes !== 'number' || !Number.isInteger(minutes)) return null;
+  return new Date(r.startedAt.getTime() + minutes * 60_000);
+}
+
+/** Spec 09 § 3.1: 'running lease "<label>" by <who> since <time>[, ends by <time> at the latest]'. */
 export function runningText(
   db: Db,
   r: { type: string; params: Record<string, unknown>; agent: string | null; ownerTokenId: string; startedAt: Date | null },
@@ -26,5 +33,7 @@ export function runningText(
 ): string {
   const label = labelOf(r.params);
   const by = byText(r.agent, ownerName(db, r.ownerTokenId));
-  return `running ${r.type}${label ? ` "${label}"` : ''}${by ? ` ${by}` : ''} since ${timeText(r.startedAt ?? now, now, zone)}`;
+  const ends = leaseEndsBy(r);
+  const endText = ends ? `, ends by ${timeText(ends, now, zone)} at the latest` : '';
+  return `running ${r.type}${label ? ` "${label}"` : ''}${by ? ` ${by}` : ''} since ${timeText(r.startedAt ?? now, now, zone)}${endText}`;
 }
