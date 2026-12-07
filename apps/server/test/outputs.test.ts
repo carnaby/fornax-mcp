@@ -1,4 +1,4 @@
-import { existsSync, rmSync } from 'node:fs';
+import { existsSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, test } from 'vitest';
 import { files, jobs } from '../src/db/schema.js';
@@ -161,6 +161,22 @@ describe('outputs', () => {
     rmSync(join(t.config.filesDir, row.id));
     const res = await t.app.inject({ method: 'GET', url: `/api/jobs/${r.id}/outputs/frame_0001.png`, headers: { authorization: `Bearer ${r.alice}` } });
     expect(res.statusCode).toBe(404);
+  });
+
+  test('a download whose disk file differs in size from its record is a 500 before anything is sent', async () => {
+    const r = await running();
+    await r.put('frame_0001.png', TINY_PNG);
+    expect((await r.complete({ 'frame_0001.png': {} })).statusCode).toBe(200);
+    const row = t.db.select().from(files).all().find((f) => f.name === 'frame_0001.png')!;
+    t.quietLogs();
+    for (const body of [Buffer.concat([TINY_PNG, Buffer.from('more')]), TINY_PNG.subarray(0, TINY_PNG.length - 1)]) {
+      writeFileSync(join(t.config.filesDir, row.id), body);
+      const res = await t.app.inject({ method: 'GET', url: `/api/jobs/${r.id}/outputs/frame_0001.png`, headers: { authorization: `Bearer ${r.alice}` } });
+      expect(res.statusCode, `${body.length} bytes`).toBe(500);
+      expect(res.headers['content-type']).toMatch(/^application\/json/);
+      expect(res.json().message).toBe('an output on the server does not match its record');
+    }
+    expect(t.logs.filter((l) => l.includes('an output on the server does not match its record'))).toHaveLength(2);
   });
 
   test('an overlapping claim takes the job while the first one discards stale outputs: the first answers 204', async () => {

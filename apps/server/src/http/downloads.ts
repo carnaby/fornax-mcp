@@ -59,11 +59,17 @@ export const downloadRoutes: FastifyPluginAsync<RouteDeps> = async (app, deps) =
 };
 
 async function sendFile(deps: RouteDeps, reply: FastifyReply, file: FileRow) {
+  let size: number;
   try {
-    await stat(deps.store.pathOf(file.id));
+    size = (await stat(deps.store.pathOf(file.id))).size;
   } catch {
     // The row outlived its disk file (a restore without files, a disk error): nothing to serve.
     throw notFound(`output ${file.name} not found`);
+  }
+  if (size !== file.size) {
+    // content-length comes from the record: a file of another size would end the response early or late.
+    reply.log.error({ file: file.id, size, expected: file.size }, MISMATCH);
+    throw new DomainError(500, 'internal', MISMATCH);
   }
   return reply
     .header('content-type', file.mime)
