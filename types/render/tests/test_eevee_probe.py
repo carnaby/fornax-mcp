@@ -9,6 +9,7 @@ import textwrap
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 
@@ -141,6 +142,15 @@ class Probe(unittest.TestCase):
         while alive(probe) and time.monotonic() < deadline:
             time.sleep(0.1)
         self.assertFalse(alive(probe))
+
+    def test_an_unwritable_temp_folder_is_a_reason_not_an_exception(self):
+        """The check must still succeed for Cycles: a probe without a folder only means Eevee unavailable."""
+        denied = PermissionError(13, "Permission denied", "/var/lib/fornax-test/tmp")
+        with mock.patch("render_lib.tempfile.mkdtemp", side_effect=denied):
+            backend, reason = probe_eevee("blender", "probe.py", make_args=self.fake("print('fornax-eevee: OPENGL')"))
+        self.assertIsNone(backend)
+        self.assertEqual(reason, "no temporary folder for the test render (PermissionError)")
+        self.assertEqual(self.seen, [])  # Blender never started
 
     def test_a_blender_that_does_not_exist(self):
         missing = os.path.join(self.dir, "no-such-blender")

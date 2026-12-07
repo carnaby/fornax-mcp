@@ -319,8 +319,12 @@ def remove_tree(path, wait_s=5.0):
 def probe_eevee(blender, script, timeout_s=EEVEE_PROBE_TIMEOUT_S, make_args=eevee_probe_args):
     """Spec 15 § 3.1: an Eevee test render in its own Blender process (a crash there must not end the caller).
     (backend, None) when it worked, (None, reason) otherwise; the reason names no path and no tool output.
-    The probe's folder (its frame and stdout) is removed in every case."""
-    tmp = tempfile.mkdtemp(prefix="fornax-eevee-")
+    The probe's folder (its frame and stdout) is removed in every case; without one (an unwritable temp folder)
+    Eevee is unavailable, and the check still succeeds for Cycles."""
+    try:
+        tmp = tempfile.mkdtemp(prefix="fornax-eevee-")
+    except OSError as e:
+        return None, f"no temporary folder for the test render ({type(e).__name__})"
     try:
         stdout = os.path.join(tmp, "stdout.txt")
         # stdout to a file, not a pipe: a grandchild that outlives a kill cannot block reading a pipe.
