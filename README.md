@@ -138,7 +138,7 @@ All with `Authorization: Bearer <token>`:
 | `POST /api/files?name=<file name>` | upload a file (streamed body) → `{id, name, size, …}` (`id` is the file id for `inputs`) |
 | `POST /api/uploads` | a one-time upload link (`PUT /api/uploads/<signed>`, no token) |
 | `POST /api/jobs` | submit `{type, params, inputs, priority?, group?, agent?, callback_url?}`; `priority` is `high`, `normal` or `idle` (`low` is taken as `normal`), without it the type's `default_priority`; `agent` is the name other agents reach you by (at most 80 characters: ASCII letters and digits, space and `. _ : / -`, not starting with `-` or a space, not ending with a space), shown to every client; an `inputs` value is a file id or `job:<job_id>:<output name>`, an output of your own succeeded job |
-| `GET /api/jobs`, `GET /api/jobs/:id` | list, details, outputs, result page link; one job also has `worker` and `note` (why it waits) |
+| `GET /api/jobs`, `GET /api/jobs/:id` | list, details, outputs, result page link; one job also has `worker` and `note` (why it waits); a running one also has `high_waiting` (how many high-priority jobs wait for the card) and `high_waiting_first` (`{agent, owner, since}` of the earliest of them), else both are `null` |
 | `GET /api/jobs/:id?wait=25&change=<change>` | answers as soon as the job's `change` differs (at the latest after `wait` seconds, at most 30): wait instead of polling |
 | `POST /api/jobs/:id/cancel` | cancel |
 | `POST /api/jobs/:id/priority` | body `{"priority":"high"}` (`normal`, `idle`); a waiting job of yours, placed as if it were new |
@@ -317,6 +317,11 @@ program itself, not a `.cmd`/`.bat` launcher (there is no shell); a launcher or 
 name). `--agent` (or the variable `FORNAX_AGENT`, which the program keeps) names who asks for the lease; every client
 sees it next to the job. Its own lines go to stderr and start with `fornax lease:` (a usage error is followed by the usage);
 `fornax lease --help` prints the usage to stdout. Everything else on stdout is the program's.
+
+While the program runs and a high-priority job starts to wait for the card, `fornax lease` prints once to stderr:
+`fornax lease: a high-priority job by <who> waits for the card since <HH:MM>; end your program early to let it run`
+(`<day> <month>` comes before the time when the job was made on an earlier day). It prints again only after no
+high-priority job waited in between; the program is not touched.
 
 `fornax lease` inside a lease runs its program at once, under the outer lease. It needs the stored client token
 (`fornax lease token`): `FORNAX_CLIENT_TOKEN` is removed from the program's environment, so it does not reach a nested
