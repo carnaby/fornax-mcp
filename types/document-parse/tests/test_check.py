@@ -35,8 +35,15 @@ if os.environ.get("STUB_NO_PADDLE") != "1":
         pass
 '''
 
-# check.py compares the files' sizes with the pins: the wrapper pins the fake files' 4 bytes instead.
-WRAPPER = '''import sys
+# check.py compares the files' sizes with the pins: the wrapper pins the fake files' 4 bytes instead. STUB_MISSING
+# (comma-separated module names) makes find_spec report those modules missing, whatever the running Python has
+# installed (the pack's own Python has the real libraries, which a deleted stub would not hide).
+WRAPPER = '''import importlib.util
+import os
+import sys
+missing = set(filter(None, os.environ.get("STUB_MISSING", "").split(",")))
+real_find_spec = importlib.util.find_spec
+importlib.util.find_spec = lambda name, package=None: None if name in missing else real_find_spec(name, package)
 sys.path.insert(0, {scripts!r})
 import common
 common.MODEL_FILES = {{rel: (url, 4, sha) for rel, (url, size, sha) in common.MODEL_FILES.items()}}
@@ -87,8 +94,7 @@ class CheckTest(unittest.TestCase):
         self.assertRegex(err.strip(), r"^document-parse: paddleocr-vl/model\.safetensors is missing in .*: run fornax types setup document-parse$")
 
     def test_a_missing_library(self):
-        shutil.rmtree(self.libs / "rapidocr")
-        code, _, err = self.check()
+        code, _, err = self.check(STUB_MISSING="rapidocr")
         self.assertEqual(code, 3)
         self.assertEqual(err.strip(), "document-parse: rapidocr is not installed in this pack: run fornax types setup document-parse")
 
