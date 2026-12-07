@@ -102,7 +102,9 @@ export async function runMaintenance(deps: RouteDeps) {
         sql`exists (select 1 from ${jobInputs} where ${jobInputs.fileId} = ${files.id} and ${notInArray(jobInputs.jobId, old)})`,
       ))
       .run();
-    const doomed = tx.select().from(files).where(inArray(files.jobId, old)).all();
+    // The rows go here too: after a crash during the disk removals below only files without a row are left, and the
+    // disk sweep removes those.
+    const doomed = tx.delete(files).where(inArray(files.jobId, old)).returning().all();
     tx.delete(jobInputs).where(inArray(jobInputs.jobId, old)).run();
     tx.delete(webhookDeliveries).where(inArray(webhookDeliveries.jobId, old)).run();
     tx.delete(jobs).where(inArray(jobs.id, old)).run();

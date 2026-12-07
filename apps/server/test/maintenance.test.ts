@@ -205,6 +205,31 @@ describe('retention of an output another job holds', () => {
     expect(onDisk(speech.id)).toBe(false);
   });
 
+  test('a pass that stops during its disk removals leaves no row of the old job; a later sweep removes the files', async () => {
+    const s = await setup();
+    const a = await s.succeeded();
+    const produced = t.db.select().from(files).where(eq(files.jobId, a)).all();
+    expect(produced).toHaveLength(5);
+    t.clock.advance(14 * DAY + 1);
+    class StuckStore extends FileStore {
+      override remove(): Promise<void> {
+        return new Promise<void>(() => {});
+      }
+    }
+    // The server stops while the pass waits in its first disk removal; the pass never resumes.
+    void runMaintenance({ ...deps(), store: new StuckStore(t.config.filesDir) });
+    const ids = new Set(produced.map((f) => f.id));
+    expect(t.db.select().from(files).all().filter((f) => ids.has(f.id))).toEqual([]);
+    for (const f of produced) {
+      expect(onDisk(f.id)).toBe(true);
+      const when = new Date(t.clock.now.getTime() - 2 * HOUR);
+      utimesSync(join(t.config.filesDir, f.id), when, when);
+    }
+    // The next pass finds no job and no row: its disk sweep removes the files left behind.
+    expect(await runMaintenance(deps())).toMatchObject({ finished: 0, swept: 5, diskErrors: 0 });
+    for (const f of produced) expect(onDisk(f.id)).toBe(false);
+  });
+
   test('a reference submitted while the pass removes the job files is 404, and no held file goes', async () => {
     const s = await setup();
     const a = await s.succeeded();
