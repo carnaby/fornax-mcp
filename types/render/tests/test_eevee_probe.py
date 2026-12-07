@@ -6,6 +6,7 @@ import subprocess
 import sys
 import tempfile
 import textwrap
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -13,7 +14,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 
-from render_lib import eevee_probe_args, probe_eevee  # noqa: E402
+from render_lib import eevee_probe_args, probe_eevee, remove_tree  # noqa: E402
 
 
 def alive(pid):
@@ -115,24 +116,61 @@ class Probe(unittest.TestCase):
         self.assertProbeFolderGone()
 
     def test_a_hang_is_cut_off_and_the_whole_tree_is_killed(self):
+        """The grandchild holds a file of the probe's folder open: on Windows the folder cannot go before the tree is
+        killed, and the handle can outlive the kill for a moment, which is what remove_tree retries for."""
         make_args = self.fake("""
             import os, subprocess, sys, time
-            child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)"])
+            held = os.path.join(sys.argv[1], "held.txt")
+            hold = "import sys, time; f = open(sys.argv[1], 'w'); f.write('x'); f.flush(); open(sys.argv[1] + '.ready', 'w').close(); time.sleep(120)"
+            child = subprocess.Popen([sys.executable, "-c", hold, held])
+            deadline = time.monotonic() + 20
+            while not os.path.exists(held + ".ready") and time.monotonic() < deadline:
+                time.sleep(0.02)
+            try:
+                os.remove(held)
+                locked = "no"
+            except OSError:
+                locked = "yes"
+            open(os.path.join(sys.argv[2], "locked.txt"), "w").write(locked)
             open(os.path.join(sys.argv[2], "child.pid"), "w").write(str(child.pid))
-            open(os.path.join(sys.argv[1], "held.txt"), "w").write("x")
             print("fornax-eevee: OPENGL", flush=True)
             time.sleep(120)
         """)
         started = time.monotonic()
-        result = probe_eevee("blender", "probe.py", timeout_s=3, make_args=make_args)
-        self.assertEqual(result, (None, "the test render did not finish within 3 s"))
+        result = probe_eevee("blender", "probe.py", timeout_s=5, make_args=make_args)
+        self.assertEqual(result, (None, "the test render did not finish within 5 s"))
         self.assertLess(time.monotonic() - started, 30)
+        if os.name == "nt":  # the grandchild's open file really blocked removing the folder
+            self.assertEqual(Path(self.dir, "locked.txt").read_text(), "yes")
         child = int(Path(self.dir, "child.pid").read_text())
         deadline = time.monotonic() + 10
         while alive(child) and time.monotonic() < deadline:
             time.sleep(0.1)
         self.assertFalse(alive(child))
         self.assertProbeFolderGone()
+
+    @unittest.skipUnless(os.name == "nt", "only Windows refuses to remove an open file")
+    def test_remove_tree_retries_while_a_file_is_held(self):
+        folder = os.path.join(self.dir, "probe")
+        os.mkdir(folder)
+        held = open(os.path.join(folder, "held.txt"), "w")
+        self.addCleanup(held.close)
+        release = threading.Timer(0.5, held.close)
+        release.start()
+        self.addCleanup(release.cancel)
+        started = time.monotonic()
+        self.assertTrue(remove_tree(folder, wait_s=5.0))
+        self.assertGreaterEqual(time.monotonic() - started, 0.4)  # it failed at first and retried
+        self.assertFalse(os.path.exists(folder))
+
+    @unittest.skipUnless(os.name == "nt", "only Windows refuses to remove an open file")
+    def test_remove_tree_gives_up_after_its_wait_without_raising(self):
+        folder = os.path.join(self.dir, "probe")
+        os.mkdir(folder)
+        held = open(os.path.join(folder, "held.txt"), "w")
+        self.addCleanup(held.close)
+        self.assertFalse(remove_tree(folder, wait_s=0.3))
+        self.assertTrue(os.path.exists(os.path.join(folder, "held.txt")))
 
     def test_a_killed_caller_takes_the_probe_with_it(self):
         """The worker ends a job or a check by its process group (Linux) or its tree (Windows), never by the probe's
