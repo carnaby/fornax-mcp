@@ -62,20 +62,22 @@ A tool is an executable file or a command on `PATH`; `.cmd` and `.bat` files can
 ## Parameters
 
 `params` is a JSON Schema with root `type: object` and `additionalProperties: false`. Properties may be `string`,
-`integer`, `number`, `boolean`, `enum`, or `array` of scalar items with `maxItems`. Allowed keywords: `minimum`,
-`maximum`, `minLength`, `maxLength`, `pattern` (always anchored), `default`, `description`, `required`. Anything else is
-an error when the pack loads, and so are `minimum > maximum`, `minLength > maxLength`, and enum members that start
-with `-` or hold control characters.
+`integer`, `number`, `boolean`, `enum`, or `array` with `maxItems`. An array's items are scalars or a one-level
+object: `type: object`, `additionalProperties: false`, optional `required`, and `properties` that are all scalars (a
+list of objects has no `default`). Allowed keywords: `minimum`, `maximum`, `minLength`, `maxLength`, `pattern` (always
+anchored), `default`, `description`, `required`. Anything else is an error when the pack loads, and so are
+`minimum > maximum`, `minLength > maxLength`, and enum members that start with `-` or hold control characters.
 
 Always, for every value: a string must not start with `-` and must not contain control characters (C0, C1, U+2028,
-U+2029). The server checks params when a job is submitted, and the worker checks them again against its own
+U+2029). Strings inside object items never become arguments, so they may start with `-`; control characters are still
+refused there. The server checks params when a job is submitted, and the worker checks them again against its own
 `type.yaml` before running; a job whose params no longer fit the installed version fails.
 
 ## Placeholders
 
 | Placeholder | Value |
 |---|---|
-| `{params.<name>}` | the checked value; a list becomes several arguments, but only as a whole element |
+| `{params.<name>}` | the checked value; a list of scalars becomes several arguments, but only as a whole element; not for a list of objects |
 | `{params_json}` | path of `{work}/params.json` with all checked params, defaults included |
 | `{input.<name>}` | absolute path of the downloaded input (the worker names the file); an empty argument when an optional input was not given |
 | `{out}` | directory for the outputs |
@@ -91,6 +93,7 @@ Rules, checked when the pack loads:
 - Every `{…}` is a placeholder; there is no escape for literal braces. Put such text into a script instead.
 - `{params.<name>}` needs a required parameter or one with a `default`. Optional parameters without a default reach the
   tool only through `{params_json}`.
+- `{params.<name>}` cannot name an array of objects: it reaches the tool only through `{params_json}`.
 - A number that may be negative (no `minimum: 0`) cannot be a whole element, because `-1` would read as an option;
   embed it instead (`--offset={params.offset}`).
 - `setup` and `check` run without a job: only `{pack}`, `{tool.<name>}`, `{python}` and `{node}` work there.
