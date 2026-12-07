@@ -86,11 +86,14 @@ def ocr_path(convert, document, kind, pages, min_confidence=None):
     page's blocks; the last value returned is then the pages of blocks.json, else None."""
     import ocr
 
+    # The load and the first page take 30-70 s before the first page's progress: each says what runs meanwhile.
+    progress(0.0, "loading the OCR models")
     engine = ocr.PaddleOcr()
     layout = convert.Layout()
     say("the models are ready")
     images = convert.pdf_pages(document) if kind == "pdf" else convert.image_pages(document)
     texts, doc_pages, added_total, block_pages = [], [], 0, []
+    progress(0.0, f"reading page 1/{pages}")
     for i, image in enumerate(images, 1):
         if min_confidence is None:
             full = engine.read(image, lib.FULL_PAGE_TOKENS)

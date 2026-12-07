@@ -225,6 +225,19 @@ class OcrPathTest(RunCase):
         self.assertIn("page 2/5", self.messages(out))
         self.assertNotIn("page 3/5", self.messages(out))
 
+    def test_the_model_load_and_the_first_page_say_what_runs(self):
+        # Loading the models and reading the first page take 30-70 s: not a silent progress 0 (0.17.1 ruling).
+        code, out, err = self.run_job(self.doc("scan.pdf", PDF), behavior={"pdf_chars": [0] * 3, "regions": []})
+        self.assertEqual(code, 0, err)
+        lines = [json.loads(line) for line in out.splitlines()]
+        self.assertEqual([(line["progress"], line["message"]) for line in lines[:2]],
+                         [(0.0, "loading the OCR models"), (0.0, "reading page 1/3")])
+        self.assertEqual(self.messages(out)[2:], ["page 1/3", "page 2/3", "page 3/3", "done"])
+        code, out, _ = self.run_job(self.doc("a.png", b"made up"), behavior={"mode": "load-error"})
+        self.assertEqual((code, self.messages(out)), (1, ["loading the OCR models"]))
+        code, out, _ = self.run_job(self.doc("scan.pdf", PDF), behavior={"pdf_chars": [0] * 3, "fail_at_page": 1})
+        self.assertEqual((code, self.messages(out)), (1, ["loading the OCR models", "reading page 1/3"]))
+
     def test_a_failed_outputs_write_leaves_no_output(self):
         code, _, err = self.run_job(self.doc("a.png", b"made up"), behavior={"block_outputs": str(self.out / "document.json")})
         self.assertEqual(code, 1)
