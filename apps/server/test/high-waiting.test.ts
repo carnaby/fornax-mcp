@@ -83,3 +83,40 @@ test('a high job that started is no longer counted', async () => {
   const view = (await t.app.inject({ method: 'GET', url: `/api/jobs/${b.id}`, headers: as(alice) })).json();
   expect(view).toMatchObject({ state: 'running', high_waiting: 0, high_waiting_first: null });
 });
+
+test('a high job of a type the worker does not offer now is not counted until it is offered again', async () => {
+  const { alice, get, claim, submit } = await setup();
+  const other = { ...leaseContract, name: 'lease-other' };
+  announce(t.db, [leaseContract, other], t.clock.now);
+  await claim();
+  t.clock.advance(1000);
+  const b = await submit(alice, { type: 'lease-other', priority: 'high', agent: 'carol-agent' });
+  expect((await get()).json()).toMatchObject({ high_waiting: 1, high_waiting_first: { since: b.created_at } });
+  announce(t.db, [leaseContract], t.clock.now);
+  expect((await get()).json()).toMatchObject({ high_waiting: 0, high_waiting_first: null });
+  announce(t.db, [leaseContract, other], t.clock.now);
+  expect((await get()).json()).toMatchObject({ high_waiting: 1, high_waiting_first: { agent: 'carol-agent', owner: 'alice', since: b.created_at } });
+});
+
+for (const how of ['canceled', 'set to normal'] as const) {
+  test(`when the first high job is ${how}, a waiting GET answers with the next one`, async () => {
+    const { alice, get, claim, submit } = await setup();
+    await claim();
+    t.clock.advance(1000);
+    const b = await submit(alice, { priority: 'high', agent: 'carol-agent' });
+    t.clock.advance(1000);
+    const c = await submit(alice, { priority: 'high', agent: 'alice-agent' });
+    const before = (await get()).json();
+    expect(before).toMatchObject({ high_waiting: 2, high_waiting_first: { agent: 'carol-agent', since: b.created_at } });
+    const t0 = Date.now();
+    const pending = get(`?wait=10&change=${before.change}`).then((r) => ({ body: r.json(), ms: Date.now() - t0 }));
+    await until(() => jobChanges.waiting === 1);
+    const res = how === 'canceled'
+      ? await t.app.inject({ method: 'POST', url: `/api/jobs/${b.id}/cancel`, headers: as(alice) })
+      : await t.app.inject({ method: 'POST', url: `/api/jobs/${b.id}/priority`, headers: as(alice), payload: { priority: 'normal' } });
+    expect(res.statusCode).toBe(200);
+    const r = await pending;
+    expect(r.body).toMatchObject({ high_waiting: 1, high_waiting_first: { agent: 'alice-agent', owner: 'alice', since: c.created_at } });
+    expect(r.ms).toBeLessThan(5000);
+  });
+}

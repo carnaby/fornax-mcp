@@ -185,14 +185,18 @@ export function jobChange(v: Watched): string {
 
 type HighWaiting = { count: number | null; first: { id: string; agent: string | null; owner: string | null; since: string } | null };
 
-/** Spec 18: for a running job, the high-priority jobs waiting (other than it) and the earliest of them; else nulls. */
+/**
+ * Spec 18: for a running job, the high-priority jobs waiting (other than it) and the earliest of them; else nulls. A job
+ * of a type the worker does not offer now cannot start, so it does not count (as in queuePosition).
+ */
 function highWaiting(db: Db, row: JobRow): HighWaiting {
   if (row.state !== 'running') return { count: null, first: null };
   const where = and(eq(jobs.state, 'queued'), eq(jobs.priority, PRIORITIES.indexOf('high')), ne(jobs.id, row.id));
-  const n = db.select({ n: count() }).from(jobs).where(where).get()?.n ?? 0;
+  const offered = and(eq(jobTypes.name, jobs.type), eq(jobTypes.offered, true));
+  const n = db.select({ n: count() }).from(jobs).innerJoin(jobTypes, offered).where(where).get()?.n ?? 0;
   const first = n
     ? db.select({ id: jobs.id, agent: jobs.agent, ownerTokenId: jobs.ownerTokenId, createdAt: jobs.createdAt })
-      .from(jobs).where(where).orderBy(asc(jobs.createdAt), asc(jobs.id)).limit(1).get()
+      .from(jobs).innerJoin(jobTypes, offered).where(where).orderBy(asc(jobs.createdAt), asc(jobs.id)).limit(1).get()
     : undefined;
   return {
     count: n,
