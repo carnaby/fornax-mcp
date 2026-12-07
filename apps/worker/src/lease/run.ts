@@ -82,6 +82,7 @@ const signalOf = (signal: AbortSignal): NodeJS.Signals =>
 const endedText = (v: ClientJobView): string =>
   v.state === 'canceled' ? 'the job was canceled' : v.state === 'failed' ? `the job failed${v.error ? ` (${oneLine(v.error, 300)})` : ''}` : `the job ${v.state}`;
 
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const pad2 = (n: number) => String(n).padStart(2, '0');
 /** Who submitted a job, in a sentence: "by <agent>", else "by token <name>", else nothing. */
 const byText = (agent: string | null, owner: string | null): string => (agent ? `by ${agent}` : owner ? `by token ${owner}` : '');
@@ -92,7 +93,10 @@ const highWaitingLine = (v: ClientJobView): string | null => {
   const f = v.high_waiting_first;
   const by = f ? byText(f.agent, f.owner) : '';
   const d = f ? new Date(f.since) : null;
-  const since = d && !Number.isNaN(d.getTime()) ? ` since ${pad2(d.getHours())}:${pad2(d.getMinutes())}` : '';
+  const clock = d && !Number.isNaN(d.getTime()) ? `${pad2(d.getHours())}:${pad2(d.getMinutes())}` : null;
+  // Local time; an earlier day is named ("6 Dec 16:07"), as the server's sentences do.
+  const today = d && new Date().toDateString() === d.toDateString();
+  const since = d && clock ? ` since ${today ? '' : `${d.getDate()} ${MONTHS[d.getMonth()]} `}${clock}` : '';
   return `a high-priority job ${by ? `${by} ` : ''}waits for the card${since}; end your program early to let it run`;
 };
 

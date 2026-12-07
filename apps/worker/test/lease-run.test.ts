@@ -95,7 +95,8 @@ function lease(
 
 describe('runLease', () => {
   describe('a high-priority job waits', () => {
-    const SINCE = '2026-11-14T10:03:00.000Z';
+    // Today at 12:03 local, so the line shows the clock only.
+    const SINCE = new Date(new Date().setHours(12, 3, 0, 0)).toISOString();
     const clock = (iso: string) => {
       const d = new Date(iso);
       return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
@@ -124,6 +125,19 @@ describe('runLease', () => {
       expect(await l.run).toBe(123);
       expect(l.lines.filter((x) => x.includes('high-priority'))).toEqual([lineOf('by alice'), lineOf('by token bob')]);
       expect(l.lines.some((x) => x.includes('the program was stopped'))).toBe(true);
+    });
+
+    test('a job waiting since an earlier day: the line names the day', async () => {
+      const s = fakeServer();
+      const l = lease(s, ['--forever']);
+      await waitFor(() => s.calls.includes('job'), 5000, 'the wait');
+      const old = new Date(Date.now() - 3 * 86_400_000);
+      s.set({ state: 'running', started_at: STARTED, note: null, position: null, high_waiting: 1, high_waiting_first: { agent: 'alice', owner: null, since: old.toISOString() } });
+      await waitFor(() => l.lines.some((x) => x.includes('high-priority')), 5000, 'the line');
+      s.set({ state: 'canceled', finished_at: LATER });
+      await l.run;
+      const day = `${old.getDate()} ${['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][old.getMonth()]} ${clock(old.toISOString())}`;
+      expect(l.lines.filter((x) => x.includes('high-priority'))).toEqual([lineOf('by alice').replace(`since ${clock(SINCE)}`, `since ${day}`)]);
     });
 
     test('a view without the fields (an older server): no line', async () => {
