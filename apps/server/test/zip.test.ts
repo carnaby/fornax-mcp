@@ -48,6 +48,56 @@ const files = () => [
 ];
 const modified = new Date(Date.UTC(2026, 10, 25, 18, 30, 4));
 
+/** Extra fields of a header: id → data. */
+function extras(b: Buffer): Map<number, Buffer> {
+  const out = new Map<number, Buffer>();
+  for (let at = 0; at < b.length; ) {
+    const id = b.readUInt16LE(at);
+    const len = b.readUInt16LE(at + 2);
+    out.set(id, b.subarray(at + 4, at + 4 + len));
+    at += 4 + len;
+  }
+  return out;
+}
+
+type Header = { name: string; version: number; size32: number; csize32: number; offset32: number; extra: Map<number, Buffer> };
+
+/** The central directory entries of a ZIP, each with its local header, walked by hand. */
+function headers(zip: Buffer): Array<{ central: Header; local: Header; data: number }> {
+  const end = zip.length - 22;
+  let count = zip.readUInt16LE(end + 10);
+  let at = zip.readUInt32LE(end + 16);
+  if (at === 0xffffffff) {
+    const z = Number(zip.readBigUInt64LE(end - 20 + 8));
+    count = Number(zip.readBigUInt64LE(z + 32));
+    at = Number(zip.readBigUInt64LE(z + 48));
+  }
+  const out = [];
+  for (let i = 0; i < count; i++) {
+    expect(zip.readUInt32LE(at)).toBe(0x02014b50);
+    const nameLen = zip.readUInt16LE(at + 28);
+    const extraLen = zip.readUInt16LE(at + 30);
+    const central: Header = {
+      name: zip.toString('utf8', at + 46, at + 46 + nameLen), version: zip.readUInt16LE(at + 6),
+      csize32: zip.readUInt32LE(at + 20), size32: zip.readUInt32LE(at + 24), offset32: zip.readUInt32LE(at + 42),
+      extra: extras(zip.subarray(at + 46 + nameLen, at + 46 + nameLen + extraLen)),
+    };
+    const zip64 = central.extra.get(0x0001);
+    const offset = central.offset32 === 0xffffffff ? Number(zip64!.readBigUInt64LE(16)) : central.offset32;
+    expect(zip.readUInt32LE(offset)).toBe(0x04034b50);
+    const lName = zip.readUInt16LE(offset + 26);
+    const lExtra = zip.readUInt16LE(offset + 28);
+    const local: Header = {
+      name: zip.toString('utf8', offset + 30, offset + 30 + lName), version: zip.readUInt16LE(offset + 4),
+      csize32: zip.readUInt32LE(offset + 18), size32: zip.readUInt32LE(offset + 22), offset32: 0,
+      extra: extras(zip.subarray(offset + 30 + lName, offset + 30 + lName + lExtra)),
+    };
+    out.push({ central, local, data: offset + 30 + lName + lExtra });
+    at += 46 + nameLen + extraLen + zip.readUInt16LE(at + 32);
+  }
+  return out;
+}
+
 describe('zipStream (spec 14 § 4.2)', () => {
   for (const zip64 of [false, true]) {
     test(`${zip64 ? 'ZIP64' : 'classic'}: the size is known ahead and another reader gets every file back`, async () => {
@@ -69,6 +119,25 @@ describe('zipStream (spec 14 § 4.2)', () => {
       expect(reader.read(path, 'log.txt').equals(Buffer.alloc(70_000, 'y'))).toBe(true);
     });
   }
+
+  test('ZIP64: each local header has the ZIP64 extra field, so readers take the 24-byte data descriptor (APPNOTE 4.3.9.2)', async () => {
+    const bytes = await collect(zipStream(files(), modified, { zip64: true }));
+    const list = headers(bytes);
+    expect(list.map((h) => h.central.name)).toEqual(['frame_0001.png', 'sub/notes.txt', 'log.txt']);
+    list.forEach(({ local, data }, i) => {
+      expect(local.version).toBe(45);
+      expect([local.size32, local.csize32]).toEqual([0xffffffff, 0xffffffff]);
+      const x = local.extra.get(0x0001);
+      expect(x?.length).toBe(16); // both sizes, 0 here: the data descriptor carries them (bit 3)
+      expect([x!.readBigUInt64LE(0), x!.readBigUInt64LE(8)]).toEqual([0n, 0n]);
+      // Data, then a 24-byte descriptor with 8-byte sizes, then the next header.
+      const size = files()[i]!.size;
+      const d = data + size;
+      expect(bytes.readUInt32LE(d)).toBe(0x08074b50);
+      expect([bytes.readBigUInt64LE(d + 8), bytes.readBigUInt64LE(d + 16)]).toEqual([BigInt(size), BigInt(size)]);
+      expect(bytes.readUInt32LE(d + 24)).toBe(i < 2 ? 0x04034b50 : 0x02014b50);
+    });
+  });
 
   test('an entry that ends early fails the stream', async () => {
     const short: ZipEntry = { name: 'a.bin', size: 10, open: () => Readable.from([Buffer.from('abc')]) };

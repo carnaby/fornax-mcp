@@ -20,6 +20,8 @@ const LOCATOR = 20;
 
 const nameBytes = (e: ZipEntry) => Buffer.byteLength(e.name, 'utf8');
 const descriptorBytes = (z: boolean) => (z ? 24 : 16);
+// APPNOTE 4.3.9.2: a reader takes 8-byte sizes in the data descriptor only when the local header has the ZIP64 extra.
+const localExtra = (z: boolean) => (z ? 20 : 0);
 const centralExtra = (z: boolean) => (z ? 28 : 0);
 
 /** Offsets of each local header and of the central directory, and the central directory's size. */
@@ -28,7 +30,7 @@ function layout(entries: ZipEntry[], z: boolean) {
   let at = 0;
   for (const e of entries) {
     offsets.push(at);
-    at += LOCAL + nameBytes(e) + e.size + descriptorBytes(z);
+    at += LOCAL + nameBytes(e) + localExtra(z) + e.size + descriptorBytes(z);
   }
   const central = entries.reduce((sum, e) => sum + CENTRAL + nameBytes(e) + centralExtra(z), 0);
   return { offsets, centralOffset: at, centralSize: central };
@@ -73,9 +75,22 @@ export function zipStream(entries: ZipEntry[], modified: Date, opts: { zip64?: b
       local.writeUInt16LE(0, 8); // stored
       local.writeUInt16LE(time, 10);
       local.writeUInt16LE(date, 12);
-      // CRC and sizes are 0 here: the data descriptor carries them (bit 3).
+      // CRC and sizes are 0 here: the data descriptor carries them (bit 3). With ZIP64 the sizes point to the extra
+      // field (APPNOTE 4.5.3: both sizes, 0 as well).
+      if (z) {
+        local.writeUInt32LE(MAX32, 18);
+        local.writeUInt32LE(MAX32, 22);
+      }
       local.writeUInt16LE(name.length, 26);
-      yield Buffer.concat([local, name]);
+      local.writeUInt16LE(localExtra(z), 28);
+      const parts = [local, name];
+      if (z) {
+        const x = Buffer.alloc(20);
+        x.writeUInt16LE(0x0001, 0);
+        x.writeUInt16LE(16, 2);
+        parts.push(x);
+      }
+      yield Buffer.concat(parts);
       let crc = 0;
       let size = 0;
       for await (const chunk of e.open()) {
