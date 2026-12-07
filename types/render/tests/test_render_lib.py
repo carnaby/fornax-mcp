@@ -153,6 +153,14 @@ class Video(unittest.TestCase):
             "-movflags", "+faststart", os.path.join(out, "video.mp4"),
         ])
 
+    def test_a_percent_sign_in_the_data_path_is_escaped_in_the_input_pattern_only(self):
+        # ffmpeg reads the -i pattern's "%04d"; a '%' of the worker's folder would be taken for a pattern too.
+        out = os.path.join("var", "lib", "fornax-test 100%", "jobs", "a%d")
+        args = video_args("ffmpeg", out, 1, "png", 24, 18)
+        self.assertEqual(args[args.index("-i") + 1],
+                         os.path.join("var", "lib", "fornax-test 100%%", "jobs", "a%%d", "frame_%04d.png"))
+        self.assertEqual(args[-1], os.path.join(out, "video.mp4"))  # an output file name is not a pattern
+
     def test_png_frames_are_premultiplied_and_jpg_frames_have_no_alpha(self):
         # Blender writes PNG with straight alpha: without premultiplying, a 25 % white edge would come out full white.
         jpg = video_args("ffmpeg", "o", 1, "jpg", 24, 18)
