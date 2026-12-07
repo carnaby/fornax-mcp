@@ -121,7 +121,8 @@ programs hold the GPU, or the jobs ahead of it).
 One `file_id` from `create_upload` can be the input of several of your jobs; a file no job uses is deleted after 24
 hours (`FORNAX_ORPHAN_UPLOAD_HOURS`). An input can also name an output of your own succeeded job as
 `job:<job_id>:<output name>` (e.g. `{"audio": "job:<tts job_id>:speech.wav"}` for `transcribe` after `tts`), with no
-download and upload; it must fit the input's extensions and size limit like an uploaded file. A finished job's `get_job`
+download and upload; it must fit the input's extensions and size limit like an uploaded file. To reuse an output again,
+pass the same `job:<job_id>:<output name>` reference, not the file id shown in `inputs`. A finished job's `get_job`
 lists its outputs 20 at a time (`outputs_offset` for the next ones) and gives `archive_url`, a link valid 24 hours to
 one ZIP of all outputs and the log (`null` until there are outputs). `get_output` returns an image as a preview plus a
 download link, a text or JSON output as text in parts (`max_bytes`, up to 60 kB; pass `next_offset` as `offset` for the

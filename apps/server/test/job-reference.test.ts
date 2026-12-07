@@ -99,6 +99,7 @@ describe('an output of your own succeeded job as an input', () => {
     const said = 'or to an output of your own succeeded job as job:<job_id>:<output name> (no download and upload needed)';
     const tool = (await client.listTools()).tools.find((x) => x.name === 'submit_job')!;
     expect(tool.description).toContain(said);
+    expect(tool.description).toContain('To reuse an output again, pass the same job:<job_id>:<output name> reference, not the file id shown in inputs.');
     expect(JSON.stringify(tool.inputSchema.properties?.inputs)).toContain(said);
     expect(client.getInstructions()).toContain('"job:<tts job_id>:speech.wav"');
     expect(client.getInstructions()).toContain('inputs (input name to file_id or job:<job_id>:<output name>)');
