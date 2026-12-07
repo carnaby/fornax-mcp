@@ -94,6 +94,48 @@ function lease(
 }
 
 describe('runLease', () => {
+  describe('a high-priority job waits', () => {
+    const SINCE = '2026-11-14T10:03:00.000Z';
+    const clock = (iso: string) => {
+      const d = new Date(iso);
+      return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+    };
+    const first = (agent: string | null, owner: string | null) => ({ agent, owner, since: SINCE });
+    const lineOf = (who: string) => `fornax lease: a high-priority job ${who ? `${who} ` : ''}waits for the card since ${clock(SINCE)}; end your program early to let it run`;
+
+    test('one line when the count rises from 0, again only after it was 0; the program goes on', async () => {
+      const s = fakeServer();
+      const l = lease(s, ['--forever']);
+      await waitFor(() => s.calls.includes('job'), 5000, 'the wait');
+      s.set({ state: 'running', started_at: STARTED, note: null, position: null, high_waiting: 0, high_waiting_first: null });
+      await waitFor(() => l.lines.some((x) => x.includes('the lease started')), 5000, 'the start');
+      s.set({ high_waiting: 1, high_waiting_first: first('alice', 'tok') });
+      await waitFor(() => l.lines.some((x) => x.includes('high-priority')), 5000, 'the first line');
+      s.set({ high_waiting: 2, high_waiting_first: first('alice', 'tok') });
+      s.set({ high_waiting: 0, high_waiting_first: null });
+      await waitFor(() => s.calls.filter((c) => c === 'job').length >= 4, 5000, 'the polls');
+      s.set({ high_waiting: 1, high_waiting_first: first(null, 'bob') });
+      await waitFor(() => l.lines.filter((x) => x.includes('high-priority')).length === 2, 5000, 'the second line');
+      s.set({ state: 'canceled', finished_at: LATER });
+      expect(await l.run).toBe(123);
+      expect(l.lines.filter((x) => x.includes('high-priority'))).toEqual([lineOf('by alice'), lineOf('by token bob')]);
+      expect(l.lines.some((x) => x.includes('the program was stopped'))).toBe(true);
+    });
+
+    test('a view without the fields (an older server): no line', async () => {
+      const s = fakeServer();
+      const l = lease(s, ['--forever']);
+      await waitFor(() => s.calls.includes('job'), 5000, 'the wait');
+      s.set({ state: 'running', started_at: STARTED, note: null, position: null });
+      await waitFor(() => l.lines.some((x) => x.includes('the lease started')), 5000, 'the start');
+      s.set({ note: 'x' });
+      await waitFor(() => s.calls.filter((c) => c === 'job').length >= 3, 5000, 'the polls');
+      s.set({ state: 'canceled', finished_at: LATER });
+      expect(await l.run).toBe(123);
+      expect(l.lines.some((x) => x.includes('high-priority'))).toBe(false);
+    });
+  });
+
   test.each([
     [null, false],
     ['agent-a', true],

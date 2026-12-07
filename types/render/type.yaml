@@ -18,6 +18,9 @@ params:
       description: >-
         The render engine: cycles (path tracing) or eevee (fast rasterizer, for motion graphics). Whether this worker
         can run Eevee is in the type's environment ("Eevee unavailable" when it cannot).
+        Eevee compiles the scene's shaders on its first frame (seconds for a simple scene, up to a minute for a complex
+        one; the worker keeps them for later jobs of the same scene): for a single frame or a short clip Cycles can be
+        faster.
     samples: { type: integer, minimum: 1, maximum: 4096, description: "Samples per pixel: Cycles samples (128 when left out) or Eevee render samples (64 when left out)." }
     format: { enum: [png, jpg], default: png, description: The image format of the frames. }
     video: { type: boolean, default: false, description: "After the frames, also make video.mp4 (H.264); a transparent background becomes black." }

@@ -48,6 +48,7 @@ describe('built-in type packs', () => {
     expect(pack.contract.description).toContain('Cycles (default) or Eevee');
     expect(props.engine).toMatchObject({ enum: ['cycles', 'eevee'], default: 'cycles' });
     expect(props.engine!.description).toContain('Eevee unavailable');
+    expect(props.engine!.description).toContain("Eevee compiles the scene's shaders on its first frame");
     expect(props.samples).toMatchObject({ type: 'integer', minimum: 1, maximum: 4096 });
     expect(props.samples).not.toHaveProperty('default');
     expect(props.samples!.description).toContain('128 when left out');

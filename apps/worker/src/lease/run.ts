@@ -82,6 +82,20 @@ const signalOf = (signal: AbortSignal): NodeJS.Signals =>
 const endedText = (v: ClientJobView): string =>
   v.state === 'canceled' ? 'the job was canceled' : v.state === 'failed' ? `the job failed${v.error ? ` (${oneLine(v.error, 300)})` : ''}` : `the job ${v.state}`;
 
+const pad2 = (n: number) => String(n).padStart(2, '0');
+/** Who submitted a job, in a sentence: "by <agent>", else "by token <name>", else nothing. */
+const byText = (agent: string | null, owner: string | null): string => (agent ? `by ${agent}` : owner ? `by token ${owner}` : '');
+
+/** The line for the holder when a high-priority job starts to wait; null while none waits or an older server sends nothing. */
+const highWaitingLine = (v: ClientJobView): string | null => {
+  if (!v.high_waiting || v.high_waiting < 1) return null;
+  const f = v.high_waiting_first;
+  const by = f ? byText(f.agent, f.owner) : '';
+  const d = f ? new Date(f.since) : null;
+  const since = d && !Number.isNaN(d.getTime()) ? ` since ${pad2(d.getHours())}:${pad2(d.getMinutes())}` : '';
+  return `a high-priority job ${by ? `${by} ` : ''}waits for the card${since}; end your program early to let it run`;
+};
+
 /** A program that looks ended by the same Ctrl+C as the wrapper. */
 const looksInterrupted = (e: ProgramExit): boolean => e.signal === 'SIGINT' || e.code === CONTROL_C_EXIT;
 
@@ -315,7 +329,18 @@ export async function runLease(req: LeaseRequest, d: LeaseDeps): Promise<number>
   /** Spec 05a 4.5 step 6: follow the job while the program runs; resolves only when the lease is no longer this run's. */
   const watch = async (id: string, running: ClientJobView, signal: AbortSignal): Promise<RunEnd> => {
     let v = running;
+    // Said once when high jobs start to wait; again only after none waited.
+    let told = false;
+    const tell = () => {
+      const line = highWaitingLine(v);
+      if (!line) told = false;
+      else if (!told) {
+        told = true;
+        say(line);
+      }
+    };
     try {
+      tell();
       for (;;) {
         const change = v.change;
         v = await persist((s) => d.api.job(id, { wait: t.pollS, change, signal: s }), signal, {
@@ -324,6 +349,7 @@ export async function runLease(req: LeaseRequest, d: LeaseDeps): Promise<number>
         // Given back (the worker stopped or restarted), and maybe already taken again: another claim, not this run's.
         if (v.state === 'queued' || (v.state === 'running' && v.started_at !== running.started_at)) return { kind: 'given_back', view: v };
         if (v.state !== 'running') return { kind: 'ended', view: v };
+        tell();
       }
     } catch (e) {
       // The run is over and the race has its answer.
