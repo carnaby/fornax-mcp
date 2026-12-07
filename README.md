@@ -116,6 +116,13 @@ MCP tools: `list_job_types`, `create_upload`, `submit_job`, `get_job`, `get_outp
 changes. While a job waits, `note` says why in one sentence (the worker is offline, the type is not offered, other
 programs hold the GPU, or the jobs ahead of it).
 
+One `file_id` from `create_upload` can be the input of several of your jobs; a file no job uses is deleted after
+24 hours (`FORNAX_ORPHAN_UPLOAD_HOURS`). A finished job's `get_job` lists its outputs 20 at a time (`outputs_offset`
+for the next ones) and gives `archive_url`, a link valid 24 hours to one ZIP of all outputs and the log (`null` until
+there are outputs). `get_output` returns an image as a preview plus a download link, a text or JSON output as text in
+parts (`max_bytes`, up to 60 kB; pass `next_offset` as `offset` for the next part; a log without `offset` starts with
+its end), and anything else as a download link valid 24 hours.
+
 ### REST API
 
 All with `Authorization: Bearer <token>`:
@@ -132,6 +139,7 @@ All with `Authorization: Bearer <token>`:
 | `POST /api/jobs/:id/priority` | body `{"priority":"high"}` (`normal`, `idle`); a waiting job of yours, placed as if it were new |
 | `POST /api/jobs/:id/requeue` | body `{"idle":false}` or `{"idle":true}`; a running job of yours back to the queue (or to Idle); it starts again from the beginning |
 | `GET /api/jobs/:id/outputs/<name>` | download (or with a signed `?sig=` link, no token) |
+| `GET /api/jobs/:id/archive.zip?sig=<signed>` | all outputs and the log as one ZIP (stored, ZIP64 when needed); only through the signed link, no token: `archive_url` of the MCP `get_job` or "Download all (.zip)" on the result page, valid 24 hours |
 | `GET /api/queue` | queue summary: counts, the running job (`current`, with `agent`, `owner`, `label`) and `ahead`, the waiting jobs in queue order (at most 20) with who submitted them; `?job_id=<your job>` lists only the jobs before it, and `ahead` is `null` when that job has no place in the queue (it runs, has finished, is idle or its type is not offered) |
 
 Another client's job or file answers `404`.
