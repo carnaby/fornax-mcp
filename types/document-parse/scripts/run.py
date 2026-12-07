@@ -48,7 +48,9 @@ def choose(convert, document, kind, ocr, blocks=False):
     """The path and the number of pages (None when only Docling can tell, e.g. a DOCX); spec § 4.1, spec 16."""
     chars = convert.pdf_profile(document) if kind == "pdf" else None
     path = lib.choose_path(kind, ocr, chars, blocks)
-    for_blocks = blocks and lib.choose_path(kind, ocr, chars) != path
+    asked = ()
+    if path != lib.choose_path(kind, "auto", chars):  # a text PDF read by OCR because the params asked for it
+        asked = (("ocr",) if ocr == "always" else ()) + (("blocks",) if blocks else ())
     if chars is not None:
         pages = len(chars)
     elif kind == "image":
@@ -56,7 +58,7 @@ def choose(convert, document, kind, ocr, blocks=False):
     else:
         pages = None
     if pages is not None:
-        problem = lib.page_problem(path, pages, for_blocks)
+        problem = lib.page_problem(path, pages, asked)
         if problem:
             raise lib.Rejected(problem)
     return path, pages

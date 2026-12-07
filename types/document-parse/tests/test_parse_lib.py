@@ -118,7 +118,10 @@ class PathTest(unittest.TestCase):
         self.assertIsNone(lib.page_problem("ocr", 200))
         self.assertEqual(lib.page_problem("text", 1001), "the document has 1001 pages and one job reads at most 1000 pages: split the document into several jobs")
         self.assertEqual(lib.page_problem("ocr", 201), "the document has 201 pages and one job reads at most 200 scanned pages: split the document into several jobs")
-        self.assertEqual(lib.page_problem("ocr", 201, for_blocks=True), "the document has 201 pages and one job reads at most 200 pages with blocks: split the document into several jobs or leave blocks off")
+        self.assertEqual(lib.page_problem("ocr", 201, asked=("blocks",)), "the document has 201 pages and one job reads at most 200 pages with blocks: split the document into several jobs or leave blocks off")
+        # ocr: always on a text PDF: the OCR limit applies, the pages are not scanned (0.17.1 ruling).
+        self.assertEqual(lib.page_problem("ocr", 201, asked=("ocr",)), "the document has 201 pages and one job reads at most 200 pages with OCR: split the document into several jobs or set ocr to auto")
+        self.assertEqual(lib.page_problem("ocr", 201, asked=("ocr", "blocks")), "the document has 201 pages and one job reads at most 200 pages with OCR: split the document into several jobs or set ocr to auto and leave blocks off")
 
 
 class TextTest(unittest.TestCase):

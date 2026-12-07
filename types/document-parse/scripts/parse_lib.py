@@ -118,13 +118,16 @@ def choose_path(kind, ocr, chars_per_page, blocks=False):
     return "ocr" if average < SCAN_CHARS_PER_PAGE and empty * 2 >= pages else "text"
 
 
-def page_problem(path, pages, for_blocks=False):
-    """A sentence when the document has more pages than one job of this path reads. `for_blocks`: the path is OCR only
-    because blocks asked for it (a text PDF)."""
+def page_problem(path, pages, asked=()):
+    """A sentence when the document has more pages than one job of this path reads. `asked`: the params ("ocr" for
+    ocr: always, "blocks") that sent a text PDF down the OCR path; its pages are not scanned then."""
     limit = LIMIT_PAGES[path]
     if pages <= limit:
         return None
-    if for_blocks:
+    if "ocr" in asked:
+        blocks_off = " and leave blocks off" if "blocks" in asked else ""
+        return f"the document has {pages} pages and one job reads at most {limit} pages with OCR: split the document into several jobs or set ocr to auto{blocks_off}"
+    if "blocks" in asked:
         return f"the document has {pages} pages and one job reads at most {limit} pages with blocks: split the document into several jobs or leave blocks off"
     scanned = "scanned " if path == "ocr" else ""
     return f"the document has {pages} pages and one job reads at most {limit} {scanned}pages: split the document into several jobs"

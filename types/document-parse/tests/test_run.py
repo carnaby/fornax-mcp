@@ -284,6 +284,17 @@ class BlocksTest(RunCase):
         code, _, err = self.run_job(self.doc("a.pdf", PDF), params={"blocks": True}, behavior={"pdf_chars": [0] * 201})
         self.assertEqual((code, last_line(err)), (2, "document-parse: the document has 201 pages and one job reads at most 200 scanned pages: split the document into several jobs"))
 
+    def test_a_long_text_pdf_with_ocr_always_is_refused_for_ocr_not_as_scanned(self):
+        params = {"ocr": "always", "blocks": True}
+        code, _, err = self.run_job(self.doc("a.pdf", PDF), params=params, behavior={"pdf_chars": [1500] * 201})
+        self.assertEqual((code, last_line(err)), (2, "document-parse: the document has 201 pages and one job reads at most 200 pages with OCR: split the document into several jobs or set ocr to auto and leave blocks off"))
+        code, _, err = self.run_job(self.doc("a.pdf", PDF), params={"ocr": "always"}, behavior={"pdf_chars": [1500] * 201})
+        self.assertEqual((code, last_line(err)), (2, "document-parse: the document has 201 pages and one job reads at most 200 pages with OCR: split the document into several jobs or set ocr to auto"))
+        # A real scan stays a scan, whatever was asked.
+        code, _, err = self.run_job(self.doc("a.pdf", PDF), params=params, behavior={"pdf_chars": [0] * 201})
+        self.assertEqual((code, last_line(err)), (2, "document-parse: the document has 201 pages and one job reads at most 200 scanned pages: split the document into several jobs"))
+        self.assertNotIn("Layout", [c.get("call") for c in calls(self.root)])
+
     def test_blocks_with_an_office_document_is_exit_2(self):
         code, _, err = self.run_job(self.doc("a.docx", DOCX), params={"blocks": True})
         self.assertEqual((code, last_line(err)), (2, "document-parse: blocks needs an image or a PDF"))
