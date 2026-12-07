@@ -65,7 +65,7 @@ function dosTime(d: Date): { time: number; date: number } {
  * Info-ZIP's extended timestamp (0x5455) with the modification time only, in UTC Unix seconds: readers that know it
  * show the right local time, where the DOS time (no time zone) is off by the reader's offset.
  */
-function unixTime(d: Date): Buffer {
+function unixTime(d: Date) {
   const x = Buffer.alloc(UT_SIZE);
   x.writeUInt16LE(0x5455, 0);
   x.writeUInt16LE(5, 2);
