@@ -95,6 +95,76 @@ describe('validateParams', () => {
   });
 });
 
+describe('arrays of objects', () => {
+  const def = {
+    type: 'object',
+    additionalProperties: false,
+    properties: {
+      segments: {
+        type: 'array',
+        maxItems: 3,
+        items: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['text'],
+          properties: {
+            text: { type: 'string', maxLength: 5 },
+            voice: { enum: ['a', 'b'] },
+            pause_ms: { type: 'integer', minimum: 0, maximum: 10 },
+          },
+        },
+      },
+    },
+  };
+  const parsed = paramSchema.safeParse(def);
+  const s = parsed.success ? parsed.data : paramSchema.parse({ type: 'object', additionalProperties: false, properties: {} });
+  const errorsOf = (segments: unknown) => {
+    const r = validateParams(s, { segments });
+    return r.ok ? [] : r.errors;
+  };
+  const withItems = (items: object, extra: object = {}) =>
+    paramSchema.safeParse({
+      type: 'object',
+      additionalProperties: false,
+      properties: { x: { type: 'array', maxItems: 2, items, ...extra } },
+    });
+
+  test('the schema parses', () => {
+    expect(parsed.success).toBe(true);
+  });
+
+  test('valid items pass unchanged, a leading "-" is fine', () => {
+    const input = { segments: [{ text: '- hi' }, { text: 'yo', voice: 'b', pause_ms: 3 }] };
+    expect(validateParams(s, input)).toEqual({ ok: true, value: input });
+  });
+
+  test('item errors name the item and the property', () => {
+    expect(errorsOf([{ text: 'a' + String.fromCharCode(7) }])).toEqual(['segments: item 0 text must not contain control characters']);
+    expect(errorsOf([{ voice: 'a' }])).toEqual(['segments: item 0 text: required']);
+    expect(errorsOf([{ text: 'a', x: 1 }])).toEqual(['segments: item 0 x: unknown property']);
+    expect(errorsOf(['a'])).toEqual(['segments: item 0 must be an object']);
+    expect(errorsOf([[]])).toEqual(['segments: item 0 must be an object']);
+    expect(errorsOf([{ text: 'a' }, { text: 'a' }, { text: 'a' }, { text: 'a' }])).toEqual(['segments: must have at most 3 items']);
+    expect(errorsOf([{ text: 'toolong' }])).toEqual(['segments: item 0 text must be at most 5 characters']);
+    expect(errorsOf([{ text: 'a', pause_ms: 11 }])).toEqual(['segments: item 0 pause_ms must be at most 10']);
+  });
+
+  test('the schema refuses nesting, a missing required property and a default', () => {
+    const ok = { type: 'object', additionalProperties: false, properties: { text: { type: 'string' } } };
+    expect(withItems(ok).success).toBe(true);
+    expect(withItems({ ...ok, properties: { l: { type: 'array', items: { type: 'string' }, maxItems: 1 } } }).success).toBe(false);
+    expect(withItems({ ...ok, properties: { o: ok } }).success).toBe(false);
+    expect(withItems({ ...ok, required: ['nope'] }).success).toBe(false);
+    expect(withItems(ok, { default: [] }).success).toBe(false);
+  });
+
+  test('definition mistakes inside item properties are refused', () => {
+    const item = (p: object) => ({ type: 'object', additionalProperties: false, properties: { a: p } });
+    expect(withItems(item({ type: 'integer', minimum: 5, maximum: 1 })).success).toBe(false);
+    expect(withItems(item({ enum: ['-x'] })).success).toBe(false);
+  });
+});
+
 describe('stricter strings and definitions', () => {
   const one = (prop: object) => paramSchema.safeParse({ type: 'object', additionalProperties: false, properties: { x: prop } });
 
