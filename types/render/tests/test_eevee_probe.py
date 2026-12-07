@@ -38,6 +38,21 @@ class Probe(unittest.TestCase):
         self.dir = tempfile.mkdtemp(prefix="fornax-probe-test-")
         self.addCleanup(shutil.rmtree, self.dir, ignore_errors=True)
         self.seen = []  # the out_dir every run got
+        # The probe's temp dir is this test's: its folders and its sweep never touch the system's temp dir.
+        self.tmp = os.path.join(self.dir, "tmp")
+        os.mkdir(self.tmp)
+        patcher = mock.patch("tempfile.tempdir", self.tmp)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def folder(self, *parts, age_s=0):
+        """A folder in the probe's temp dir, its mtime age_s in the past."""
+        path = os.path.join(self.tmp, *parts)
+        os.makedirs(path)
+        Path(path, "stdout.txt").write_text("x")
+        then = time.time() - age_s
+        os.utime(path, (then, then))
+        return path
 
     def fake(self, body):
         """A fake Blender: the script gets the probe's folder as argv[1] and this test's folder as argv[2]."""
@@ -107,6 +122,41 @@ class Probe(unittest.TestCase):
         self.assertNotIn(self.seen[0], reason)
         self.assertNotIn("\n", reason)
         self.assertProbeFolderGone()
+
+    def test_the_probe_uses_its_temp_dir(self):
+        probe_eevee("blender", "probe.py", make_args=self.fake("print('fornax-eevee: OPENGL')"))
+        self.assertEqual(os.path.dirname(self.seen[0]), self.tmp)
+        self.assertTrue(os.path.basename(self.seen[0]).startswith("fornax-eevee-"))
+
+    def test_stale_probe_folders_are_swept_before_the_probe(self):
+        """A killed caller never removes its probe folder: the next probe removes those older than an hour."""
+        stale = self.folder("fornax-eevee-stale1", age_s=2 * 3600)
+        stale_too = self.folder("fornax-eevee-stale2", age_s=3601 + 60)
+        fresh = self.folder("fornax-eevee-fresh", age_s=60)  # a probe running now is at most 60 s old
+        other = self.folder("fornax-other-old", age_s=2 * 3600)
+        deep = self.folder("nested", "fornax-eevee-deep", age_s=2 * 3600)
+        old_file = os.path.join(self.tmp, "fornax-eevee-file")
+        Path(old_file).write_text("x")
+        os.utime(old_file, (time.time() - 2 * 3600,) * 2)
+        swept = []
+
+        def make_args(blender, script, out_dir):
+            swept.append(not os.path.exists(stale) and not os.path.exists(stale_too))
+            return self.fake("print('fornax-eevee: OPENGL')")(blender, script, out_dir)
+        self.assertEqual(probe_eevee("blender", "probe.py", make_args=make_args), ("OPENGL", None))
+        self.assertEqual(swept, [True])  # before the probe's own folder was used
+        for path in (fresh, other, deep, old_file):
+            self.assertTrue(os.path.exists(path), path)
+
+    @unittest.skipUnless(os.name == "nt", "only Windows refuses to remove an open file")
+    def test_a_held_stale_folder_is_skipped_at_once(self):
+        stale = self.folder("fornax-eevee-held", age_s=2 * 3600)
+        held = open(os.path.join(stale, "held.txt"), "w")
+        self.addCleanup(held.close)
+        started = time.monotonic()
+        self.assertEqual(probe_eevee("blender", "probe.py", make_args=self.fake("print('fornax-eevee: OPENGL')")), ("OPENGL", None))
+        self.assertLess(time.monotonic() - started, 4)  # no wait of remove_tree's 5 s for a folder in use
+        self.assertTrue(os.path.exists(os.path.join(stale, "held.txt")))
 
     def test_exit_0_without_the_line_gives_no_result(self):
         make_args = self.fake("""
@@ -185,29 +235,42 @@ class Probe(unittest.TestCase):
         caller = os.path.join(self.dir, "caller.py")
         with open(caller, "w", encoding="utf-8", newline="") as f:
             f.write(textwrap.dedent("""
-                import sys
-                scripts, fake, here = sys.argv[1:4]
+                import sys, tempfile
+                scripts, fake, here, tmp = sys.argv[1:5]
+                tempfile.tempdir = tmp  # the test's temp dir: the probe's folder and its sweep stay inside it
                 sys.path.insert(0, scripts)
                 from render_lib import probe_eevee
                 probe_eevee("blender", "probe.py", timeout_s=120, make_args=lambda b, s, out: [sys.executable, fake, out, here])
             """))
         scripts = str(Path(__file__).resolve().parent.parent / "scripts")
         # Like the worker runs a tool: its own process group on Linux, a plain child on Windows.
-        parent = subprocess.Popen([sys.executable, caller, scripts, fake, self.dir], start_new_session=os.name != "nt")
+        parent = subprocess.Popen([sys.executable, caller, scripts, fake, self.dir, self.tmp], start_new_session=os.name != "nt")
+
+        def kill_caller():
+            if os.name == "nt":
+                subprocess.run(["taskkill", "/T", "/F", "/PID", str(parent.pid)], capture_output=True)
+            else:
+                try:
+                    os.killpg(parent.pid, signal.SIGKILL)
+                except OSError:
+                    pass
+            parent.wait()
+        self.addCleanup(kill_caller)  # also when the test fails before its own kill
         pid_file = Path(self.dir, "fake.pid")
         deadline = time.monotonic() + 20
         while not (pid_file.exists() and pid_file.read_text()) and time.monotonic() < deadline:
             time.sleep(0.05)
         probe = int(pid_file.read_text())
-        if os.name == "nt":
-            subprocess.run(["taskkill", "/T", "/F", "/PID", str(parent.pid)], capture_output=True)
-        else:
-            os.killpg(parent.pid, signal.SIGKILL)
-        parent.wait()
+        kill_caller()
         deadline = time.monotonic() + 10
         while alive(probe) and time.monotonic() < deadline:
             time.sleep(0.1)
         self.assertFalse(alive(probe))
+        # The killed caller never removed its probe folder (a later probe sweeps it): it is in the test's temp dir,
+        # never in the system's, and the test removes it.
+        left = [name for name in os.listdir(self.tmp) if name.startswith("fornax-eevee-")]
+        self.assertEqual(len(left), 1, left)
+        self.assertTrue(remove_tree(os.path.join(self.tmp, left[0])))
 
     def test_an_unwritable_temp_folder_is_a_reason_not_an_exception(self):
         """The check must still succeed for Cycles: a probe without a folder only means Eevee unavailable."""

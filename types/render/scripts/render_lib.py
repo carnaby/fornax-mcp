@@ -24,6 +24,9 @@ EEVEE_PROBE_TIMEOUT_S = 60
 # The stderr part of a failed probe's reason: render.py logs the reason on one line, and the worker takes a job's last
 # log line (at most 300 characters) as its reason.
 PROBE_STDERR_MAX = 160
+# The probe's folder in the temp dir; one older than STALE_PROBE_S was left by a killed caller (sweep_stale_probes).
+EEVEE_PROBE_PREFIX = "fornax-eevee-"
+STALE_PROBE_S = 3600
 EEVEE_REFUSED = 'Eevee does not work on this worker (list_job_types says "Eevee unavailable"); use engine cycles'
 BACKEND_LABELS = {"OPENGL": "OpenGL", "VULKAN": "Vulkan", "METAL": "Metal", "UNKNOWN": "an unknown GPU backend"}
 # types/README.md: the environment text after "fornax-environment: " is at most 200 characters; the worker cuts the end.
@@ -348,14 +351,36 @@ def last_line(path, folder, limit=PROBE_STDERR_MAX):
     return line if len(line) <= limit else line[:limit - 3] + "..."
 
 
+def sweep_stale_probes(root, max_age_s=STALE_PROBE_S):
+    """Removes the probe folders a killed caller left behind (its finally never ran): directories directly in root
+    named EEVEE_PROBE_PREFIX* whose mtime is more than max_age_s old (a running probe is at most
+    EEVEE_PROBE_TIMEOUT_S old). Links are not followed; a folder still in use stays, without waiting. Never raises."""
+    now = time.time()
+    try:
+        entries = list(os.scandir(root))
+    except OSError:
+        return
+    for entry in entries:
+        try:
+            if (entry.name.startswith(EEVEE_PROBE_PREFIX) and entry.is_dir(follow_symlinks=False)
+                    and not getattr(entry, "is_junction", lambda: False)()
+                    and now - entry.stat(follow_symlinks=False).st_mtime > max_age_s):
+                remove_tree(entry.path, wait_s=0)
+        except OSError:
+            continue
+
+
 def probe_eevee(blender, script, timeout_s=EEVEE_PROBE_TIMEOUT_S, make_args=eevee_probe_args):
     """Spec 15 § 3.1: an Eevee test render in its own Blender process (a crash there must not end the caller).
     (backend, None) when it worked, (None, reason) otherwise; the reason names no path. A render that failed adds the
     last line of its stderr (last_line), so fornax doctor shows why, e.g. that no GPU context could be made.
-    The probe's folder (its frame, stdout and stderr) is removed in every case; without one (an unwritable temp folder)
-    Eevee is unavailable, and the check still succeeds for Cycles."""
+    The probe's folder (its frame, stdout and stderr) is removed in every case but a killed caller's, which a later
+    probe sweeps (sweep_stale_probes); without one (an unwritable temp folder) Eevee is unavailable, and the check
+    still succeeds for Cycles."""
     try:
-        tmp = tempfile.mkdtemp(prefix="fornax-eevee-")
+        root = tempfile.gettempdir()
+        sweep_stale_probes(root)
+        tmp = tempfile.mkdtemp(prefix=EEVEE_PROBE_PREFIX, dir=root)
     except OSError as e:
         return None, f"no temporary folder for the test render ({type(e).__name__})"
     try:
