@@ -123,6 +123,21 @@ class Probe(unittest.TestCase):
         self.assertNotIn("\n", reason)
         self.assertProbeFolderGone()
 
+    def test_a_crash_file_line_is_not_the_reason_and_the_temp_folder_is_not_named(self):
+        """Blender's last line after a crash names its crash file in the temp folder: the line before it says why, and
+        the temp folder (with the user's name in it) is never shown."""
+        make_args = self.fake("""
+            import os, sys
+            temp = os.path.dirname(sys.argv[1])
+            sys.stderr.write("cannot open " + os.path.join(temp, "cache") + "\\n")
+            sys.stderr.write("Writing: " + os.path.join(temp, "blender.crash.txt") + "\\n")
+            sys.exit(11)
+        """)
+        backend, reason = probe_eevee("blender", "probe.py", make_args=make_args)
+        self.assertIsNone(backend)
+        self.assertEqual(reason, "the test render ended with exit code 11: cannot open " + os.path.join("<temp>", "cache"))
+        self.assertProbeFolderGone()
+
     def test_the_probe_uses_its_temp_dir(self):
         probe_eevee("blender", "probe.py", make_args=self.fake("print('fornax-eevee: OPENGL')"))
         self.assertEqual(os.path.dirname(self.seen[0]), self.tmp)

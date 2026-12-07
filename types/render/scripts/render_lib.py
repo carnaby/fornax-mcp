@@ -337,9 +337,10 @@ def remove_tree(path, wait_s=5.0):
             time.sleep(0.05)
 
 
-def last_line(path, folder, limit=PROBE_STDERR_MAX):
+def last_line(path, folder, temp="", limit=PROBE_STDERR_MAX):
     """The last non-empty line of a file, read from its last 4 kB only: whitespace collapsed, control characters
-    dropped, the folder named "<probe folder>", the start kept within limit characters. "" without one."""
+    dropped, Blender's "Writing: <crash file>" lines skipped (the line before says why), the folder named
+    "<probe folder>" and the temp folder "<temp>", the start kept within limit characters. "" without one."""
     try:
         with open(path, "rb") as f:
             f.seek(max(0, f.seek(0, os.SEEK_END) - 4096))
@@ -347,7 +348,10 @@ def last_line(path, folder, limit=PROBE_STDERR_MAX):
     except OSError:
         return ""
     lines = [" ".join("".join(c for c in line if c.isprintable() or c.isspace()).split()) for line in text.splitlines()]
-    line = next((line for line in reversed(lines) if line), "").replace(folder, "<probe folder>")
+    line = next((line for line in reversed(lines) if line and not line.startswith("Writing:")), "")
+    line = line.replace(folder, "<probe folder>")
+    if temp:
+        line = line.replace(temp, "<temp>")
     return line if len(line) <= limit else line[:limit - 3] + "..."
 
 
@@ -398,7 +402,7 @@ def probe_eevee(blender, script, timeout_s=EEVEE_PROBE_TIMEOUT_S, make_args=eeve
             kill_tree(p)
             return None, f"the test render did not finish within {timeout_s:g} s"
         if code != 0:
-            tail = last_line(stderr, tmp)
+            tail = last_line(stderr, tmp, root)
             return None, f"the test render ended with exit code {code}" + (f": {tail}" if tail else "")
         with open(stdout, encoding="utf-8", errors="replace") as f:
             backend = probe_result(f.read())
