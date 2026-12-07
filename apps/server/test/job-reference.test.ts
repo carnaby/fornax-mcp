@@ -101,6 +101,7 @@ describe('an output of your own succeeded job as an input', () => {
     expect(tool.description).toContain(said);
     expect(JSON.stringify(tool.inputSchema.properties?.inputs)).toContain(said);
     expect(client.getInstructions()).toContain('"job:<tts job_id>:speech.wav"');
+    expect(client.getInstructions()).toContain('inputs (input name to file_id or job:<job_id>:<output name>)');
     const { job_id } = await callJson(client, 'submit_job', { type: 'echo', inputs: { audio: `job:${a}:speech.wav` } });
     expect((await callJson(client, 'get_job', { job_id })).inputs).toEqual({ audio: s.outputId(a, 'speech.wav') });
     const err = await callTool(client, 'submit_job', { type: 'echo', inputs: { audio: `job:${a}:nope.wav` } });
@@ -130,6 +131,7 @@ describe('an output of your own succeeded job as an input', () => {
     const long = await callTool(client, 'submit_job', { type: 'echo', inputs: { audio: of(241) } });
     expect(long.isError).toBe(true);
     expect(long.text).not.toMatch(/^4\d\d: /);
+    expect(long.text).toContain('inputs.audio: Too big: expected string to have <=240 characters');
   });
 
   test('a job that has not succeeded is 422 with its state', async () => {
