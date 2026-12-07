@@ -108,6 +108,8 @@ Job files are kept 14 days after a job finishes (`FORNAX_FINISHED_DAYS`); the da
    (`fornax-admin tokens pending`) and runs `fornax-admin tokens approve alice`.
 
 MCP tools: `list_job_types`, `create_upload`, `submit_job`, `get_job`, `get_output`, `list_jobs`, `cancel_job`,
+`set_job_priority` (a waiting job of yours: `high`, `normal` or `idle`, placed as if it were new), `requeue_job` (a
+running job of yours back to the queue, or with `idle: true` back as idle; it starts again from the beginning),
 `queue_status`. Large files go through `create_upload`, which returns a one-time link and a ready `curl -T` command
 (`curl --fail-with-body` needs curl 7.76 or newer; use `-f` with an older one). Agents pass `agent` with `submit_job`
 (the name other agents reach them by): every client sees who runs and who waits, so whoever waits knows whom to ask.
