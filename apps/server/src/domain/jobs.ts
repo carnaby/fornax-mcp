@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { extname } from 'node:path';
 import { AGENT_RULE, agentProblem, defaultPriority, JOB_STATES, PRIORITIES, type Priority, validateParams } from '@fornax/protocol';
-import { and, count, desc, eq, inArray, lt, ne, or } from 'drizzle-orm';
+import { and, asc, count, desc, eq, inArray, lt, ne, or } from 'drizzle-orm';
 import { ulid } from 'ulid';
 import type { Config } from '../config.js';
 import type { Db } from '../db/client.js';
@@ -13,7 +13,7 @@ import { queuePaused } from './queue-control.js';
 import { IDLE, placeJob } from './queue-order.js';
 import { jobChanges, jobSignal } from './signal.js';
 import { timeText } from './time-text.js';
-import { runningText } from './who.js';
+import { ownerName, runningText } from './who.js';
 import { callbackAllowed } from './webhooks.js';
 import { workerOnline, type WorkerView } from './worker-state.js';
 
@@ -173,12 +173,31 @@ const iso = (d: Date | null) => d?.toISOString() ?? null;
 type Watched = {
   state: string; priority: string; started_at: string | null; finished_at: string | null; position: number | null;
   progress: number | null; progress_message: string | null; attempts: number;
+  /** The count of high jobs waiting and the first one's id (not its who or since). */
+  high_waiting: number | null; high_waiting_first_id: string | null;
 };
 
 /** Spec 05a 5.1: 16 hex digits of a SHA-256 over what a waiting client watches; it changes exactly when one of them does. */
 export function jobChange(v: Watched): string {
-  const watched = [v.state, v.priority, v.started_at, v.finished_at, v.position, v.progress, v.progress_message, v.attempts];
+  const watched = [v.state, v.priority, v.started_at, v.finished_at, v.position, v.progress, v.progress_message, v.attempts, v.high_waiting, v.high_waiting_first_id];
   return createHash('sha256').update(JSON.stringify(watched)).digest('hex').slice(0, 16);
+}
+
+type HighWaiting = { count: number | null; first: { id: string; agent: string | null; owner: string | null; since: string } | null };
+
+/** Spec 18: for a running job, the high-priority jobs waiting (other than it) and the earliest of them; else nulls. */
+function highWaiting(db: Db, row: JobRow): HighWaiting {
+  if (row.state !== 'running') return { count: null, first: null };
+  const where = and(eq(jobs.state, 'queued'), eq(jobs.priority, PRIORITIES.indexOf('high')), ne(jobs.id, row.id));
+  const n = db.select({ n: count() }).from(jobs).where(where).get()?.n ?? 0;
+  const first = n
+    ? db.select({ id: jobs.id, agent: jobs.agent, ownerTokenId: jobs.ownerTokenId, createdAt: jobs.createdAt })
+      .from(jobs).where(where).orderBy(asc(jobs.createdAt), asc(jobs.id)).limit(1).get()
+    : undefined;
+  return {
+    count: n,
+    first: first ? { id: first.id, agent: first.agent, owner: ownerName(db, first.ownerTokenId), since: first.createdAt.toISOString() } : null,
+  };
 }
 
 export function jobView(db: Db, row: JobRow) {
@@ -203,7 +222,14 @@ export function jobView(db: Db, row: JobRow) {
     started_at: iso(row.startedAt),
     finished_at: iso(row.finishedAt),
   };
-  return { ...view, change: jobChange(view) };
+  const high = highWaiting(db, row);
+  const first = high.first ? { agent: high.first.agent, owner: high.first.owner, since: high.first.since } : null;
+  return {
+    ...view,
+    high_waiting: high.count,
+    high_waiting_first: first,
+    change: jobChange({ ...view, high_waiting: high.count, high_waiting_first_id: high.first?.id ?? null }),
+  };
 }
 
 /** Spec 07 § 2.2. */
