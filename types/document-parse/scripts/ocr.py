@@ -8,6 +8,7 @@ PROMPT = "OCR:"
 REPLACEMENT = chr(0xFFFD)  # what an unfinished UTF-8 character decodes to
 NEWLINE = chr(10)
 BYTE_TOKEN = re.compile(r"<0x[0-9A-F]{2}>")  # a byte-fallback token of the vocabulary, as convert_ids_to_tokens names it
+RESTART_TOKENS = 128  # token_ends: a line longer than this is decoded in parts of about this many tokens
 
 
 def generate_kwargs(max_new_tokens, penalty=1.0):
@@ -25,7 +26,11 @@ def token_ends(decode, ids, probs, is_byte):
     last byte: after a byte token (`is_byte`) the end stays where the last whole character ended, and the probabilities
     of its tokens go, at their lowest, to the token that completes it. A U+FFFD the model reads as one token is a
     character of its own. The text is decoded line by line from the last token that ended a line, not
-    prefix by prefix (quadratic: ~3 s of CPU for 4096 tokens); PaddleOCR-VL's tokenizer decodes the same text that way."""
+    prefix by prefix (quadratic: ~3 s of CPU for 4096 tokens); PaddleOCR-VL's tokenizer decodes the same text that way.
+    A long line restarts too, after RESTART_TOKENS tokens, at the next token that is not a byte and has text of its
+    own: the tokenizer decodes a run of byte tokens as a whole (one U+FFFD per byte when any of it is cut) and skips a
+    special token before it makes the runs, so only such a token ends a run for certain, and the ends stay those of the
+    whole line's decode (linear, unless a line is one long run of byte tokens: 0.1 s of CPU for a 4096-token line)."""
     ends, folded = [], []
     line = base = good = 0  # first token of the line, the text's length before it, the end of the last whole character
     pending, held = 1.0, False
@@ -35,7 +40,7 @@ def token_ends(decode, ids, probs, is_byte):
         held = piece.endswith(REPLACEMENT) and is_byte(ids[i])
         if not held:
             good = base + len(piece)
-            if piece.endswith(NEWLINE):
+            if piece.endswith(NEWLINE) or (i + 1 - line >= RESTART_TOKENS and not is_byte(ids[i]) and decode(ids[i : i + 1])):
                 line, base = i + 1, good
         ends.append(good)
         folded.append(pending)

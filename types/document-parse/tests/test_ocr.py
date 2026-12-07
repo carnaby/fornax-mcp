@@ -1,4 +1,5 @@
 import contextlib
+import random
 import sys
 import tempfile
 import types
@@ -176,6 +177,96 @@ class TokenEndsTest(unittest.TestCase):
         ocr.token_ends(self.decode, ids, [0.9] * len(ids), byte_token)
         # Prefix by prefix decodes 600 * 601 / 2 = 180 300 tokens; line by line at most a line's 3 tokens per token.
         self.assertLess(sum(self.decoded), 60_000)
+
+    def test_a_long_line_without_a_newline_is_decoded_in_linear_time(self):
+        def cost(n):
+            ids = [b"slovo ", "ľ".encode(), b"\xc5", b"\x95", b" 3,5 "] * (n // 5)
+            self.decoded.clear()
+            ocr.token_ends(self.decode, ids, [0.9] * len(ids), byte_token)
+            return sum(self.decoded)
+
+        small, large = cost(2048), cost(4096)
+        # Prefix by prefix: 4096 * 4097 / 2 = 8.4 million tokens, four times the cost of half the line.
+        self.assertLess(large, 4096 * 256)
+        self.assertLess(large / small, 2.5)
+
+    def test_the_bounded_decode_keeps_the_ends_of_a_whole_line_decode(self):
+        rng = random.Random(7)
+        for decode in (self.decode, hf_decode):
+            for newlines in (False, True):
+                ids = made_up_line(rng, 3000, newlines)
+                probs = [rng.random() for _ in ids]
+                self.assertEqual(ocr.token_ends(decode, ids, probs, byte_token), line_by_line_ends(decode, ids, probs, byte_token))
+
+    def test_a_skipped_special_token_inside_a_character_is_no_place_to_restart(self):
+        # U+2030 in three byte tokens with a special token (decoded as nothing) after its first byte, where the line
+        # reaches RESTART_TOKENS: restarting there would decode the character's bytes apart.
+        ids = [b"a"] * (ocr.RESTART_TOKENS - 1) + [b"\xe2", b"", b"\x80", b"\xb0", b" a"]
+        probs = [0.9] * len(ids)
+        for decode in (self.decode, hf_decode):
+            ends, _ = ocr.token_ends(decode, ids, probs, byte_token)
+            self.assertEqual(ends, line_by_line_ends(decode, ids, probs, byte_token)[0])
+            self.assertEqual(ends[-1], len(decode(ids)))
+
+
+def hf_decode(ids):
+    """Decodes as the tokenizers library's ByteFallback does (checked on PaddleOCR-VL's tokenizer): a run of byte tokens
+    is one UTF-8 string, or one U+FFFD per byte when the run is not valid UTF-8 as a whole, so a character cut later in
+    the run turns the whole characters before it into U+FFFD too. An empty token is a special token the decode skips
+    before the run is made: it does not end the run."""
+    out, run = [], b""
+    for token in list(ids) + [None]:
+        if token == b"":
+            continue
+        if token is not None and byte_token(token):
+            run += token
+            continue
+        if run:
+            try:
+                out.append(run.decode("utf-8"))
+            except UnicodeDecodeError:
+                out.append(REPLACEMENT * len(run))
+            run = b""
+        if token is not None:
+            out.append(token.decode("utf-8"))
+    return "".join(out)
+
+
+REPLACEMENT = chr(0xFFFD)
+# Made-up pieces of a read: plain tokens, characters spread over byte tokens (U+212E, U+2030, U+0155, an emoji), a real
+# U+FFFD (one token), a character the model left unfinished (its first byte only) and a skipped special token.
+PIECES = ([b"slovo"], [b" "], [b""], [b",5"], ["ľ".encode()], [REPLACEMENT.encode()], [b"\xc5"],
+          [bytes([b]) for b in "℮".encode()], [bytes([b]) for b in "‰".encode()], [bytes([b]) for b in "ŕ".encode()],
+          [bytes([b]) for b in "\U0001F600".encode()])
+
+
+def made_up_line(rng, n, newlines):
+    ids = []
+    while len(ids) < n:
+        ids += rng.choice(PIECES + (([b"\n"],) if newlines else ()))
+    return ids
+
+
+def line_by_line_ends(decode, ids, probs, is_byte):
+    """token_ends as 0.17.1 had it (restarted only after a newline): the reference of the bounded decode."""
+    ends, folded = [], []
+    line = base = good = 0
+    pending, held = 1.0, False
+    for i, prob in zip(range(len(ids)), probs):
+        piece = decode(ids[line : i + 1])
+        pending = min(pending, prob)
+        held = piece.endswith(REPLACEMENT) and is_byte(ids[i])
+        if not held:
+            good = base + len(piece)
+            if piece.endswith("\n"):
+                line, base = i + 1, good
+        ends.append(good)
+        folded.append(pending)
+        if not held:
+            pending = 1.0
+    if held:
+        ends[-1] = len(decode(ids))
+    return ends, folded
 
 
 class EngineTest(unittest.TestCase):
