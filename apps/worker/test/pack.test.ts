@@ -102,6 +102,24 @@ describe('loadPack', () => {
     refused({ run: ['{tool.blender}', '--frames={params.frames}'] }, /a list must be a whole argument/);
   });
 
+  test('a list of objects reaches the tool only through {params_json}, whole or embedded', () => {
+    const params = {
+      ...base.params,
+      properties: {
+        ...base.params.properties,
+        segments: {
+          type: 'array',
+          maxItems: 3,
+          items: { type: 'object', additionalProperties: false, required: ['text'], properties: { text: { type: 'string' } } },
+        },
+      },
+    };
+    for (const arg of ['{params.segments}', '--s={params.segments}']) {
+      refused({ params, run: ['{tool.blender}', arg] }, /a list of objects reaches the tool only through \{params_json\}/);
+    }
+    expect(() => loadPack(pack({ params }))).not.toThrow();
+  });
+
   test('unbalanced or stray braces are refused in run, check and setup', () => {
     for (const bad of ['{out', 'out}', '{{out}}', '--x={params.samples']) {
       refused({ run: ['{tool.blender}', bad] }, /run: unbalanced brace/);

@@ -67,6 +67,9 @@ function paramProblem(name: string, whole: boolean, contract: JobTypeContract, t
   const { properties, required } = contract.params;
   const prop = Object.hasOwn(properties, name) ? properties[name] : undefined;
   if (!prop) return `${text}: there is no parameter ${name}`;
+  if ('items' in prop && 'type' in prop.items && prop.items.type === 'object') {
+    return `${text}: a list of objects reaches the tool only through {params_json}`;
+  }
   if (prop.default === undefined && !required?.includes(name)) {
     return `${text}: an optional parameter without a default reaches the tool only through {params_json}`;
   }
