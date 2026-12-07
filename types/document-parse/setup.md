@@ -36,7 +36,7 @@ parts are kept.
 | --- | --- | --- | --- |
 | `ocr` | `auto`, `always` | `auto` | `auto` reads a PDF's text layer and uses OCR only for a scan; `always` reads every PDF page as an image (for a PDF whose text layer is garbled). Images always go through OCR; Office files never do. |
 | `blocks` | `true`, `false` | `false` | Also `blocks.json` (below), for a human check of what OCR read. A PDF then goes through OCR; an Office, HTML, CSV or Markdown file is refused (exit 2). |
-| `min_confidence` | 0 to 1 | 0.85 | With `blocks`, a word below this confidence is marked uncertain. |
+| `min_confidence` | 0 to 1 | 0.85 | With `blocks`, a word whose confidence as shown (rounded down to 2 places) is below this is marked uncertain. |
 
 A PDF counts as a scan when it has fewer than 50 characters per page on average and at least half of its pages have
 fewer than 10 (a page number or a short stamp counts as no text). A PDF with only some scanned pages takes the text
@@ -61,7 +61,8 @@ per job (a dense scanned page takes about 20 s).
   `[[ ]]`), `confidence` (its least sure word) and `uncertain` (`word` and `confidence`). A word's confidence is the
   lowest probability of the model's tokens in it; on phone photos of labels about 5 % of correct words fall under 0.85
   too (names, rare words, the label's own typos), so it marks what to check, not what is wrong. The language of a block
-  is not detected. Confidences are rounded down to 2 places, so an uncertain word never shows reaching the threshold.
+  is not detected. Confidences are rounded down to 2 places, so an uncertain word never shows reaching the threshold,
+  and a word is uncertain when its shown confidence is below it (with 0.855, a word shown 0.85 is uncertain).
   The blocks hold only the full-page read: regions the layout adds (`added_regions`) are only in `document.md`. A
   `[[` or `]]` the page itself carries stays as it is in `marked`; `uncertain` is the exact list. Its `meta`: `format`
   `fornax-blocks`, `blocks`, `uncertain_words`.

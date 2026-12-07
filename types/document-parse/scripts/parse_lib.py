@@ -337,13 +337,16 @@ def word_confidences(text, token_ends, token_probs):
 
 
 def paragraph_blocks(text, words, min_confidence):
-    """The paragraphs of a page's read (split at blank lines, stripped) as blocks of blocks.json: each word under
-    `min_confidence` is uncertain and wrapped in [[ ]] in `marked` (spec 16 § 4)."""
+    """The paragraphs of a page's read (split at blank lines, stripped) as blocks of blocks.json: each word whose shown
+    confidence (down2) is under `min_confidence` is uncertain and wrapped in [[ ]] in `marked` (spec 16 § 4), so with a
+    threshold between hundredths (0.855) a word shown 0.85 is marked too. A probability under the threshold marks the
+    word as well: with a whole hundredth that is the same rule, also where down2's float guard shows a probability a
+    hair under 0.85 as 0.85."""
     blocks = []
     for m in re.finditer(r"\S(?:.*?\S)?(?=\s*\n\s*\n|\s*$)", text, re.S):
         start, end = m.span()
         inside = [w for w in words if start <= w[0] < end]
-        uncertain = [w for w in inside if w[2] < min_confidence]
+        uncertain = [w for w in inside if down2(w[2]) < min_confidence or w[2] < min_confidence]
         marked, at = [], start
         for s, e, _ in uncertain:
             marked += [text[at:s], "[[", text[s:e], "]]"]

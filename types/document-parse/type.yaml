@@ -31,7 +31,9 @@ params:
       minimum: 0
       maximum: 1
       default: 0.85
-      description: With blocks, a word below this confidence is marked uncertain.
+      description: >-
+        With blocks, a word whose confidence, rounded down to 2 places as blocks.json shows it, is below this is
+        marked uncertain.
 max_runtime: 3h
 tools: [python]
 setup: ["{tool.python}", "{pack}/scripts/setup.py"]

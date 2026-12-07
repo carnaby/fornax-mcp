@@ -1,3 +1,6 @@
+import json
+import math
+import random
 import sys
 import unicodedata
 import unittest
@@ -359,6 +362,32 @@ class BlocksTest(unittest.TestCase):
         self.assertEqual(block["uncertain"], [{"word": "Nahrung", "confidence": 0.84}, {"word": "0,29", "confidence": 0.29}])
         self.assertEqual(block["confidence"], 0.29)
         self.assertEqual(lib.paragraph_blocks("a", [(0, 1, 0.8496)], 0.85)[0]["confidence"], 0.84)
+
+    def test_a_word_shown_below_a_threshold_between_hundredths_is_uncertain(self):
+        # 0.857 shows as 0.85, below 0.855: marked, so nothing shows under the threshold unmarked (0.17.1 ruling).
+        text = "Nahrung Zucker Salz"
+        block = lib.paragraph_blocks(text, [(0, 7, 0.857), (8, 14, 0.86), (15, 19, 0.85)], 0.855)[0]
+        self.assertEqual(block["marked"], "[[Nahrung]] Zucker [[Salz]]")
+        self.assertEqual(block["uncertain"], [{"word": "Nahrung", "confidence": 0.85}, {"word": "Salz", "confidence": 0.85}])
+        self.assertEqual(block["confidence"], 0.85)
+        rng = random.Random(3)
+        for _ in range(2000):
+            threshold, confidence = round(rng.random(), 3), rng.random()
+            block = lib.paragraph_blocks("a", [(0, 1, confidence)], threshold)[0]
+            if not block["uncertain"]:  # an unmarked word never shows below the threshold
+                self.assertGreaterEqual(block["confidence"], threshold, (threshold, confidence))
+
+    def test_whole_hundredths_mark_exactly_the_words_below_them(self):
+        # The rule of the shown confidence gives the same marks as the probability below the threshold, float error
+        # of the rounding included (a probability one step of a float under 0.85 shows as 0.85).
+        for k in range(101):
+            threshold = json.loads(f"{k / 100:.2f}")  # as read_params reads it from params.json
+            for confidence in (threshold, math.nextafter(threshold, 0), math.nextafter(threshold, 1), threshold - 1e-7,
+                               threshold + 1e-7, threshold - 0.004, threshold + 0.004, threshold - 0.01, threshold + 0.01):
+                if not 0 <= confidence <= 1:
+                    continue
+                block = lib.paragraph_blocks("a", [(0, 1, confidence)], threshold)[0]
+                self.assertEqual(bool(block["uncertain"]), confidence < threshold, (threshold, confidence))
 
     def test_a_block_without_words_is_certain(self):
         self.assertEqual(lib.paragraph_blocks("x", [], 0.85)[0]["confidence"], 1.0)
