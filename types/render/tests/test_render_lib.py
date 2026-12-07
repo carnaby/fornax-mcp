@@ -195,6 +195,12 @@ class Engine(unittest.TestCase):
         self.assertEqual(engine_of({"frame_start": 1, "engine": "eevee"}), "eevee")
         self.assertEqual(engine_of({"frame_start": 1}), "cycles")  # a v2 job file
 
+    def test_an_unknown_engine_is_invalid_not_eevee(self):
+        for engine in ("workbench", "BLENDER_EEVEE", "Cycles", ""):
+            with self.subTest(engine=engine), self.assertRaises(InvalidParams) as caught:
+                engine_of({"frame_start": 1, "engine": engine})
+            self.assertEqual(str(caught.exception), "engine must be cycles or eevee")
+
     def test_samples_for(self):
         self.assertEqual(DEFAULT_SAMPLES, {"cycles": 128, "eevee": 64})
         self.assertEqual(samples_for({"engine": "cycles"}), 128)

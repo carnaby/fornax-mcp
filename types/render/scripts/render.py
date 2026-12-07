@@ -176,6 +176,7 @@ def main():
         params = json.load(f)
     try:
         todo = frames(params)
+        engine = engine_of(params)
     except InvalidParams as e:
         leave(2, str(e))
     # Every refusal comes before mute_file_outputs: a File Output node of a linked library cannot be muted (the
@@ -188,7 +189,6 @@ def main():
     # Before the Eevee probe, which costs a Blender of its own (deferred 0.16.0).
     if scene.camera is None:
         leave(2, "the scene has no camera")
-    engine = engine_of(params)
     if engine == "cycles":
         kind, names = enable_gpu()
         if kind is None:

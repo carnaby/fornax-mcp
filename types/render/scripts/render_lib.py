@@ -95,8 +95,12 @@ def eevee_engine_id(ids):
 
 
 def engine_of(params):
-    """The server fills the default (cycles); a job file without it is a v2 job: Cycles."""
-    return params.get("engine", "cycles")
+    """The server fills the default (cycles); a job file without it is a v2 job: Cycles. Any other engine is invalid
+    (the server's enum refuses it first), never taken for Eevee."""
+    engine = params.get("engine", "cycles")
+    if engine not in ENGINES:
+        raise InvalidParams(f"engine must be {' or '.join(ENGINES)}")
+    return engine
 
 
 def samples_for(params):
