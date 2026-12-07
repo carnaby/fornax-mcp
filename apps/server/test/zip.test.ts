@@ -139,6 +139,25 @@ describe('zipStream (spec 14 § 4.2)', () => {
     });
   });
 
+  for (const zip64 of [false, true]) {
+    test(`${zip64 ? 'ZIP64' : 'classic'}: the extended timestamp (0x5455) gives the UTC time; the DOS time stays UTC`, async () => {
+      const list = headers(await collect(zipStream(files(), modified, { zip64 })));
+      const unix = Buffer.alloc(5);
+      unix.writeUInt8(1, 0); // only the modification time
+      unix.writeUInt32LE(modified.getTime() / 1000, 1);
+      for (const { central, local } of list) {
+        expect(local.extra.get(0x5455)?.toString('hex')).toBe(unix.toString('hex'));
+        expect(central.extra.get(0x5455)?.toString('hex')).toBe(unix.toString('hex'));
+        expect(central.extra.has(0x0001)).toBe(zip64);
+      }
+      const bytes = await collect(zipStream(files(), modified, { zip64 }));
+      const cd = bytes.indexOf(Buffer.from([0x50, 0x4b, 0x01, 0x02]));
+      // 18:30:04 on 2026-11-25, as before.
+      expect(bytes.readUInt16LE(cd + 12)).toBe((18 << 11) | (30 << 5) | 2);
+      expect(bytes.readUInt16LE(cd + 14)).toBe((46 << 9) | (11 << 5) | 25);
+    });
+  }
+
   test('an entry that ends early fails the stream', async () => {
     const short: ZipEntry = { name: 'a.bin', size: 10, open: () => Readable.from([Buffer.from('abc')]) };
     await expect(collect(zipStream([short], modified))).rejects.toThrow('a.bin has 3 bytes, not 10');

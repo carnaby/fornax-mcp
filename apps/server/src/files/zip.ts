@@ -5,7 +5,8 @@ import { crc32 } from 'node:zlib';
  * Spec 14 § 4.2: a ZIP without compression (method 0), written as a stream. Sizes are known ahead (the database has
  * them), so the whole length is too; CRC-32 is computed while the data passes and follows each file in a data
  * descriptor (flag bit 3), as Go's archive/zip does. Names are UTF-8 (flag bit 11). ZIP64 records are written for the
- * whole archive when a file or an offset reaches 4 GiB or there are 65 535 entries or more.
+ * whole archive when a file or an offset reaches 4 GiB or there are 65 535 entries or more. Times are DOS times in UTC
+ * plus the extended timestamp (0x5455), which carries the zone-free Unix time.
  */
 export type ZipEntry = { name: string; size: number; open: () => Readable };
 
@@ -20,9 +21,11 @@ const LOCATOR = 20;
 
 const nameBytes = (e: ZipEntry) => Buffer.byteLength(e.name, 'utf8');
 const descriptorBytes = (z: boolean) => (z ? 24 : 16);
-// APPNOTE 4.3.9.2: a reader takes 8-byte sizes in the data descriptor only when the local header has the ZIP64 extra.
-const localExtra = (z: boolean) => (z ? 20 : 0);
-const centralExtra = (z: boolean) => (z ? 28 : 0);
+// Every header ends with the extended timestamp (UT_SIZE). APPNOTE 4.3.9.2: a reader takes 8-byte sizes in the data
+// descriptor only when the local header has the ZIP64 extra field, so with ZIP64 that comes first.
+const UT_SIZE = 9;
+const localExtra = (z: boolean) => (z ? 20 : 0) + UT_SIZE;
+const centralExtra = (z: boolean) => (z ? 28 : 0) + UT_SIZE;
 
 /** Offsets of each local header and of the central directory, and the central directory's size. */
 function layout(entries: ZipEntry[], z: boolean) {
@@ -58,10 +61,24 @@ function dosTime(d: Date): { time: number; date: number } {
   };
 }
 
+/**
+ * Info-ZIP's extended timestamp (0x5455) with the modification time only, in UTC Unix seconds: readers that know it
+ * show the right local time, where the DOS time (no time zone) is off by the reader's offset.
+ */
+function unixTime(d: Date): Buffer {
+  const x = Buffer.alloc(UT_SIZE);
+  x.writeUInt16LE(0x5455, 0);
+  x.writeUInt16LE(5, 2);
+  x.writeUInt8(1, 4); // bit 0: modification time
+  x.writeUInt32LE(Math.min(MAX32, Math.max(0, Math.floor(d.getTime() / 1000))), 5);
+  return x;
+}
+
 export function zipStream(entries: ZipEntry[], modified: Date, opts: { zip64?: boolean } = {}): Readable {
   const z = opts.zip64 ?? needsZip64(entries);
   const { offsets, centralOffset, centralSize } = layout(entries, z);
   const { time, date } = dosTime(modified);
+  const ut = unixTime(modified);
   const version = z ? 45 : 20;
   const crcs: number[] = [];
 
@@ -90,6 +107,7 @@ export function zipStream(entries: ZipEntry[], modified: Date, opts: { zip64?: b
         x.writeUInt16LE(16, 2);
         parts.push(x);
       }
+      parts.push(ut);
       yield Buffer.concat(parts);
       let crc = 0;
       let size = 0;
@@ -142,6 +160,7 @@ export function zipStream(entries: ZipEntry[], modified: Date, opts: { zip64?: b
         x.writeBigUInt64LE(BigInt(offsets[i]!), 20);
         parts.push(x);
       }
+      parts.push(ut);
       central.push(Buffer.concat(parts));
     });
     yield Buffer.concat(central);
