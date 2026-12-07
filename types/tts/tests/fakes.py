@@ -8,7 +8,8 @@ PACK_SRC = Path(__file__).resolve().parent.parent
 SECONDS_PER_CHAR = 0.01
 
 # behavior.json next to it: mode ok | unavailable | load-error | load-oom | import-error; fail_at (the n-th speak raises
-# error); prepare_bug (tts_lib.prepare raises TypeError); block_outputs (a folder in place of outputs.json).
+# error); prepare_bug (tts_lib.prepare raises TypeError); block_outputs (a folder in place of outputs.json);
+# missing_voice (prepare_voice of that voice raises Unavailable, as a missing clip does).
 FAKE_SYNTH = '''import array, json, math, os, sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 B = json.load(open(os.path.join(HERE, "behavior.json"), encoding="utf-8"))
@@ -39,6 +40,12 @@ class Engine:
         self.calls = 0
         with open(os.path.join(HERE, "loads.jsonl"), "a", encoding="utf-8") as f:
             f.write(json.dumps({"model": model, "voice": voice}) + chr(10))
+
+    def prepare_voice(self, voice):
+        with open(os.path.join(HERE, "prepared.jsonl"), "a", encoding="utf-8") as f:
+            f.write(json.dumps({"voice": voice}) + chr(10))
+        if B.get("missing_voice") == voice:
+            raise Unavailable(f"the voice {voice} has no {voice}.wav in voices: run fornax types setup tts")
 
     def speak(self, text, speed, voice=None):
         self.calls += 1
@@ -108,4 +115,9 @@ def calls(root):
 
 def loads(root):
     path = Path(root) / "fakes" / "loads.jsonl"
+    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()] if path.exists() else []
+
+
+def prepared(root):
+    path = Path(root) / "fakes" / "prepared.jsonl"
     return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()] if path.exists() else []

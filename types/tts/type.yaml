@@ -1,19 +1,33 @@
 name: tts
-version: 1
+version: 2
 description: >-
   Speak a Slovak text. model piper (default) is fast and runs on the CPU; omnivoice sounds natural and runs on the
-  GPU (about 4 GB). Give the text as the text parameter (one line) or as a .txt/.md file. The output is speech.<format>.
+  GPU (about 4 GB). Give the text as the text parameter (one line), as a .txt/.md file, or as segments: a dialogue of
+  several voices in one job. The output is speech.<format>.
 inputs:
   text_file: { extensions: [.txt, .md], max_mb: 1, required: false }
 params:
   type: object
   additionalProperties: false
   properties:
-    text:   { type: string, maxLength: 2000, description: "The text to speak, one line; or send text_file instead." }
+    text:   { type: string, maxLength: 2000, description: "The text to speak, one line; or send text_file or segments instead." }
     model:  { enum: [piper, omnivoice], default: piper }
     voice:  { enum: [lili, klara, peter], description: "piper: lili; omnivoice: klara (default) or peter." }
     format: { enum: [mp3, opus, wav], default: mp3 }
     speed:  { type: number, minimum: 0.5, maximum: 2, default: 1, description: Speaking rate; 1 is normal. }
+    segments:
+      type: array
+      maxItems: 200
+      description: "A dialogue in one job: [{text, voice, pause_ms}], spoken in order into one speech file; the model loads once. voice defaults to the job's voice; pause_ms is the silence before the segment (default 500, none before the first). At most 50 000 characters in all."
+      items:
+        type: object
+        additionalProperties: false
+        required: [text]
+        properties:
+          text:     { type: string, maxLength: 2000, description: "One segment's text, one line." }
+          voice:    { enum: [lili, klara, peter], description: "piper: lili; omnivoice: klara or peter. Default: the job's voice." }
+          pause_ms: { type: integer, minimum: 0, maximum: 10000, description: "Silence before this segment in ms (default 500)." }
+    segment_files: { type: boolean, default: false, description: "With segments: each segment also as segments/01.<format>, 02, ... without the pause before it." }
 max_runtime: 1h
 tools: [python, ffmpeg]
 setup: ["{tool.python}", "{pack}/scripts/setup.py"]

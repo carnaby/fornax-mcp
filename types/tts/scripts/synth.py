@@ -36,6 +36,9 @@ class PiperEngine:
         self.sample_rate = self.voice.config.sample_rate
         self.length_scale = self.voice.config.length_scale
 
+    def prepare_voice(self, voice):
+        """Nothing to prepare: Piper has the one pinned voice."""
+
     def speak(self, text, speed, voice=None):
         """`voice` is ignored: Piper has the one pinned voice."""
         config = self._config(length_scale=self.length_scale / speed)
@@ -84,14 +87,16 @@ class OmniVoiceEngine:
             self.prompts[voice] = self.model.create_voice_clone_prompt(ref_audio=str(wav), ref_text=text)
         return self.prompts[voice]
 
+    def prepare_voice(self, voice):
+        """Makes the clone prompt of `voice` now (Unavailable when its clip is missing), so that a job of several
+        voices fails before it speaks; a voice already prepared is kept."""
+        if voice not in self.prompts:
+            self.prepare(voice, *voice_reference(voice))
+        return self.prompts[voice]
+
     def speak(self, text, speed, voice=None):
         """`voice` None is the voice given at load; another voice is prepared on its first use."""
-        if voice is None or voice == self.voice:
-            prompt = self.prompt
-        elif voice in self.prompts:
-            prompt = self.prompts[voice]
-        else:
-            prompt = self.prepare(voice, *voice_reference(voice))
+        prompt = self.prompt if voice is None or voice == self.voice else self.prepare_voice(voice)
         self.torch.manual_seed(common.SEED)
         yield pcm(self.model.generate(text=text, language="sk", voice_clone_prompt=prompt, speed=speed)[0])
 

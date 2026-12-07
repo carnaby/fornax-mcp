@@ -52,6 +52,18 @@ class EncoderTest(unittest.TestCase):
             self.assertEqual(sorted(p.name for p in self.out.iterdir() if ".part" in p.name), [])
             path.unlink()
 
+    def test_a_named_file_in_a_folder_of_its_own(self):
+        enc = encode.Encoder(FFMPEG, 24000, "wav", self.out, "segments/01.wav")
+        enc.write(sine(0.25, 24000))
+        path = enc.finish()
+        self.assertEqual(path, self.out / "segments" / "01.wav")
+        self.assertAlmostEqual(float(probe(path)["duration"]), 0.25, delta=0.001)
+        self.assertEqual(sorted(p.name for p in (self.out / "segments").iterdir()), ["01.wav"])
+        enc = encode.Encoder(FFMPEG, 24000, "wav", self.out, "segments/02.wav")  # the folder already there is fine
+        enc.write(sine(0.1, 24000))
+        enc.abort()
+        self.assertEqual(sorted(p.name for p in (self.out / "segments").iterdir()), ["01.wav"])
+
     def test_a_failed_encode_delivers_nothing(self):
         enc = encode.Encoder(FFMPEG, 24000, "mp3", self.out / "missing-folder")
         # ffmpeg may give up while the speech is still being written, or only at the end: both are an EncodeError.

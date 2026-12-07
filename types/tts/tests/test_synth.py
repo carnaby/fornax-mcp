@@ -134,6 +134,12 @@ class PiperTest(EngineCase):
         self.assertAlmostEqual(scales[0], 0.6)
         self.assertAlmostEqual(scales[1], 2.4)
 
+    def test_piper_has_nothing_to_prepare(self):
+        with self.modules():
+            engine = synth.load("piper", "lili")
+            engine.prepare_voice("lili")
+        self.assertEqual([entry[0] for entry in self.log], ["load"])
+
     def test_missing_files_are_unavailable(self):
         (self.dir / "piper" / "sk_SK-lili-medium.onnx").unlink()
         with self.modules(), self.assertRaisesRegex(synth.Unavailable, r"sk_SK-lili-medium\.onnx is missing .*: run fornax types setup tts$"):
@@ -184,6 +190,23 @@ class OmniVoiceTest(EngineCase):
         self.assertEqual(names.count("from_pretrained"), 1)
         self.assertEqual([entry[1] for entry in log if entry[0] == "prompt"], ["klara", "peter"])
         self.assertEqual([entry[2] for entry in log if entry[0] == "generate"], ["P-klara", "P-peter", "P-peter", "P-klara"])
+
+    def test_a_voice_is_prepared_before_it_speaks_and_only_once(self):
+        voices = self.dir / "voices"
+        voices.mkdir()
+        (voices / "voices.json").write_text(json.dumps({"klara": {"file": "klara.wav", "text": "A."}, "peter": {"file": "peter.wav", "text": "B."}}), encoding="utf-8")
+        (voices / "klara.wav").write_bytes(b"RIFF")
+        with mock.patch.object(common, "VOICES_DIR", voices), self.modules():
+            engine = synth.load("omnivoice", "klara")
+            engine.prepare_voice("klara")
+            with self.assertRaisesRegex(synth.Unavailable, r"^the voice peter has no peter\.wav in "):
+                engine.prepare_voice("peter")
+            (voices / "peter.wav").write_bytes(b"RIFF")
+            engine.prepare_voice("peter")
+            engine.prepare_voice("peter")
+            list(engine.speak("a", 1, "peter"))
+        self.assertEqual([entry[1] for entry in self.log if entry[0] == "prompt"], [str(voices / "klara.wav"), str(voices / "peter.wav")])
+        self.assertEqual([entry[0] for entry in self.log].count("generate"), 1)
 
     def test_no_cuda_is_unavailable(self):
         with self.modules(cuda=False), self.assertRaisesRegex(synth.Unavailable, r"PyTorch sees no CUDA device"):

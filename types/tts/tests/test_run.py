@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from fakes import SECONDS_PER_CHAR, calls, make_pack
+from fakes import SECONDS_PER_CHAR, calls, loads, make_pack, prepared
 
 FFMPEG = shutil.which("ffmpeg")
 FFPROBE = shutil.which("ffprobe")
@@ -142,7 +142,11 @@ class SpeakTest(RunCase):
         code, out, err = self.run_job({"text": "Prepis je hotový. Výsledok nájdeš v schránke."})
         self.assertEqual(code, 0, err)
         self.assertEqual(self.outputs(), ["outputs.json", "speech.mp3"])
-        meta = json.loads((self.out / "outputs.json").read_text(encoding="utf-8"))["speech.mp3"]["meta"]
+        self.assertEqual(err.splitlines()[0], "tts: piper, voice lili, mp3, speed 1.0: 45 characters in 1 paragraphs, 1 chunks")
+        listed = json.loads((self.out / "outputs.json").read_text(encoding="utf-8"))
+        self.assertEqual(list(listed), ["speech.mp3"])
+        self.assertEqual(sorted(listed["speech.mp3"]["meta"]), sorted(["model", "voice", "format", "speed", "duration_s", "sample_rate", "characters", "paragraphs", "chunks", "seconds", "model_repo", "revision"]))
+        meta = listed["speech.mp3"]["meta"]
         self.assertEqual({k: meta[k] for k in ("model", "voice", "format", "speed", "sample_rate", "characters", "paragraphs", "chunks")},
                          {"model": "piper", "voice": "lili", "format": "mp3", "speed": 1, "sample_rate": 22050, "characters": 45, "paragraphs": 1, "chunks": 1})
         self.assertEqual(meta["model_repo"], "fake/piper")
@@ -161,8 +165,13 @@ class SpeakTest(RunCase):
         chars = sum(len(c["text"]) for c in spoken)
         expected = chars * SECONDS_PER_CHAR + 3 * 0.7
         self.assertAlmostEqual(self.duration(self.out / "speech.wav"), expected, delta=0.02)
-        meta = json.loads((self.out / "outputs.json").read_text(encoding="utf-8"))["speech.wav"]["meta"]
+        listed = json.loads((self.out / "outputs.json").read_text(encoding="utf-8"))
+        self.assertEqual(list(listed), ["speech.wav"])
+        meta = listed["speech.wav"]["meta"]
         self.assertEqual((meta["paragraphs"], meta["chunks"], meta["sample_rate"]), (4, 4, 24000))
+        self.assertNotIn("segments", meta)
+        self.assertEqual(len(loads(self.root)), 1)
+        self.assertEqual(err.splitlines()[0], f"tts: omnivoice, voice peter, wav, speed 1.25: {chars} characters in 4 paragraphs, 4 chunks")
         messages = [json.loads(line)["message"] for line in out.splitlines() if line.startswith("{")]
         self.assertIn("chunk 4/4", messages)
 
@@ -192,6 +201,94 @@ class SpeakTest(RunCase):
         self.assertEqual(code, 1)
         self.assertTrue(last_line(err).startswith("tts: the card ran out of memory (OutOfMemoryError: CUDA out of memory."), err)
         self.assertEqual(self.outputs(), [])
+
+
+# Made-up lines of a dialogue; each is one chunk.
+LINES = ["Dobrý deň, tu je Klára.", "Ahoj, tu Peter, počujeme sa?", "Výborne, tak začnime."]
+
+
+def dialogue(**last):
+    return [{"text": LINES[0], "voice": "klara"}, {"text": LINES[1], "voice": "peter"}, {"text": LINES[2], "voice": "klara", **last}]
+
+
+class SegmentRejectTest(RunCase):
+    def test_a_segment_with_nothing_to_speak_is_exit_2_and_named(self):
+        segments = [{"text": "Ahoj."}, {"text": chr(0x200B) * 3}]
+        code, _, err = self.run_job({"segments": segments}, ffmpeg="no-ffmpeg")
+        self.assertEqual((code, last_line(err)), (2, "tts: segment 2: there is nothing to speak: the text is empty"))
+
+    def test_a_missing_voice_clip_fails_before_anything_is_spoken(self):
+        code, _, err = self.run_job({"model": "omnivoice", "segments": dialogue()}, behavior={"missing_voice": "peter"}, ffmpeg="no-ffmpeg")
+        self.assertEqual((code, last_line(err)), (3, "tts: the voice peter has no peter.wav in voices: run fornax types setup tts"))
+        self.assertEqual(calls(self.root), [])
+        self.assertEqual(self.outputs(), [])
+
+
+@unittest.skipUnless(FFMPEG and FFPROBE, "ffmpeg and ffprobe are not on PATH")
+class SegmentsTest(RunCase):
+    duration = SpeakTest.duration
+
+    def segments_job(self, segment_files=False, behavior=None, **params):
+        return self.run_job({"model": "omnivoice", "format": "wav", "segments": dialogue(pause_ms=1000), "segment_files": segment_files, **params}, behavior=behavior)
+
+    def listed(self):
+        return json.loads((self.out / "outputs.json").read_text(encoding="utf-8"))
+
+    def test_a_dialogue_is_one_speech_from_one_model(self):
+        code, out, err = self.segments_job()
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.outputs(), ["outputs.json", "speech.wav"])
+        self.assertEqual(len(loads(self.root)), 1)
+        self.assertEqual([c["voice"] for c in calls(self.root)], ["klara", "peter", "klara"])
+        self.assertEqual([c["text"] for c in calls(self.root)], LINES)
+        self.assertEqual(sorted(p["voice"] for p in prepared(self.root)), ["klara", "peter"])
+        chars = sum(len(t) for t in LINES)
+        self.assertAlmostEqual(self.duration(self.out / "speech.wav"), chars * SECONDS_PER_CHAR + 0.5 + 1.0, delta=1 / 24000 + 1e-6)
+        listed = self.listed()
+        self.assertEqual(list(listed), ["speech.wav"])
+        meta = listed["speech.wav"]["meta"]
+        self.assertEqual({k: meta[k] for k in ("model", "voice", "voices", "segments", "characters", "paragraphs", "chunks", "sample_rate")},
+                         {"model": "omnivoice", "voice": "klara", "voices": "klara, peter", "segments": 3, "characters": chars, "paragraphs": 3, "chunks": 3, "sample_rate": 24000})
+        self.assertEqual(err.splitlines()[0], f"tts: omnivoice, 3 segments in 2 voices, wav, speed 1.0: {chars} characters")
+        messages = [json.loads(line)["message"] for line in out.splitlines() if line.startswith("{")]
+        self.assertEqual(messages[-4:], ["segment 1/3", "segment 2/3", "segment 3/3", "done"])
+        fractions = [json.loads(line)["progress"] for line in out.splitlines() if line.startswith("{")]
+        self.assertEqual(fractions[-4:], [round(0.98 / 3, 4), round(0.98 * 2 / 3, 4), 0.98, 1.0])
+
+    def test_segment_files_hold_each_segment_without_the_pause_before_it(self):
+        code, _, err = self.segments_job(segment_files=True)
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.outputs(), ["outputs.json", "segments", "speech.wav"])
+        self.assertEqual(sorted(p.name for p in (self.out / "segments").iterdir()), ["01.wav", "02.wav", "03.wav"])
+        listed = self.listed()
+        self.assertEqual(list(listed), ["speech.wav", "segments/01.wav", "segments/02.wav", "segments/03.wav"])
+        for i, (text, voice) in enumerate(zip(LINES, ["klara", "peter", "klara"]), 1):
+            name = f"segments/{i:02d}.wav"
+            self.assertAlmostEqual(self.duration(self.out / name), len(text) * SECONDS_PER_CHAR, delta=1 / 24000 + 1e-6)
+            self.assertEqual(listed[name]["meta"], {"segment": i, "voice": voice, "duration_s": round(len(text) * SECONDS_PER_CHAR, 2), "characters": len(text)})
+        self.assertEqual(listed["speech.wav"]["meta"]["segments"], 3)
+
+    def test_piper_speaks_segments_in_its_one_voice(self):
+        code, _, err = self.run_job({"segments": [{"text": LINES[0]}, {"text": LINES[1], "pause_ms": 0}]})
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.outputs(), ["outputs.json", "speech.mp3"])
+        self.assertEqual([c["voice"] for c in calls(self.root)], ["lili", "lili"])
+        meta = self.listed()["speech.mp3"]["meta"]
+        self.assertEqual((meta["voice"], meta["voices"], meta["segments"]), ("lili", "lili", 2))
+
+    def test_a_failure_in_the_second_segment_leaves_nothing(self):
+        for segment_files in (True, False):
+            with self.subTest(segment_files=segment_files):
+                code, _, err = self.segments_job(segment_files=segment_files, behavior={"fail_at": 2})
+                self.assertEqual(code, 1)
+                self.assertTrue(last_line(err).startswith("tts: the card ran out of memory (OutOfMemoryError: CUDA out of memory."), err)
+                self.assertEqual(self.outputs(), [])
+
+    def test_a_failed_outputs_json_write_leaves_no_segment_files(self):
+        code, _, err = self.segments_job(segment_files=True, behavior={"block_outputs": str(self.out / "outputs.json")})
+        self.assertEqual(code, 1)
+        self.assertTrue(last_line(err).startswith("tts: outputs.json could not be written ("), err)
+        self.assertEqual(self.outputs(), ["outputs.json"])  # the folder that blocked it
 
 
 if __name__ == "__main__":

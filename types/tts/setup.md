@@ -40,11 +40,24 @@ missing.
 ## Parameters
 
 - `text`: the text, one line, up to 2 000 characters; or send `text_file` (`.txt` or `.md`, UTF-8, up to 1 MB and
-  50 000 characters) instead. One of the two, not both.
+  50 000 characters), or give `segments` instead. Exactly one of the three.
 - `model`: `piper` (default) or `omnivoice`.
 - `voice`: `lili` for `piper`; `klara` (default) or `peter` for `omnivoice`.
 - `format`: `mp3` (default, 128 kb/s), `opus` (48 kb/s, Ogg) or `wav` (16-bit).
 - `speed`: 0.5 to 2, 1 is normal.
+- `segments`: a dialogue in one job, up to 200 segments of up to 2 000 characters each (50 000 in all), spoken in order
+  into one `speech.<format>` while the model stays loaded. A segment's `voice` defaults to the job's `voice`, and its
+  `pause_ms` (0 to 10 000) is the silence before it, 500 ms when not given (none before the first segment). `model`,
+  `format` and `speed` apply to the whole job.
+- `segment_files`: with `segments`, `true` also writes each segment alone as `segments/01.<format>`, `02`, … (three
+  digits from 100 segments on), without the pause before it. Default `false`.
+
+For example, two voices of `omnivoice`, the second line a second after the first:
+
+    {"model": "omnivoice", "format": "wav", "segments": [
+      {"text": "Dobrý deň, ako sa máte?", "voice": "klara"},
+      {"text": "Ďakujem, dobre.", "voice": "peter", "pause_ms": 1000}
+    ]}
 
 A `.md` file is read without its marks: code blocks are left out, link texts are read, and every heading, bullet and
 table row gets a pause of its own; numbered items keep their numbers (they are read aloud) and get a pause when they
@@ -64,6 +77,10 @@ every job clones its voice from the clip, so it sounds the same each time. A new
 `characters`, `paragraphs`, `chunks`, `seconds`, the model's `model_repo` and `revision`, for Piper `piper_voice`, and for
 OmniVoice `seed` and `peak_vram_mib`.
 
+A `segments` job adds `segments` (their number) and `voices` (the voices used, in order of first use, e.g.
+`klara, peter`) to that meta; `voice` is then the segments' default voice. Each file `segments/NN.<format>` has the meta
+`segment` (its number from 1), `voice`, `duration_s` and `characters`.
+
 ## Licences
 
 - OmniVoice's weights: **CC-BY-NC 4.0** (non-commercial use only); its code: Apache 2.0. The voices `klara` and
@@ -77,5 +94,5 @@ OmniVoice `seed` and `peak_vram_mib`.
 |---|---|---|
 | 0 | done | |
 | 1 | the card ran out of memory (another program may hold it), the model failed, ffmpeg failed, the job's files cannot be read, outputs.json cannot be written | retried |
-| 2 | no text or both, a voice of the other model, a file that is not UTF-8, nothing left to speak, over 50 000 characters, params.json does not hold valid parameters | the job fails at once |
+| 2 | no text or more than one of `text`, `text_file` and `segments`, a segment that is invalid (the message names its number), a voice of the other model, a file that is not UTF-8, nothing left to speak, over 50 000 characters, params.json does not hold valid parameters | the job fails at once |
 | 3 | a model file, a voice or ffmpeg is missing; no CUDA for `omnivoice`; the pack's Python environment is broken (a library missing) | the worker stops offering the type until the worker restarts and `fornax doctor tts` passes |

@@ -45,12 +45,18 @@ def kill_tree(pid):
 
 
 class Encoder:
-    """ffmpeg writing <out>/speech.part.<ext>; finish() renames it to speech.<ext>, abort() removes it."""
+    """ffmpeg writing <out>/speech.part.<ext>; finish() renames it to speech.<ext>, abort() removes it. `dest_name`
+    (e.g. segments/01.mp3) is another file under <out>; its folder is made when it is missing."""
 
-    def __init__(self, ffmpeg, sample_rate, fmt, out_dir):
+    def __init__(self, ffmpeg, sample_rate, fmt, out_dir, dest_name=None):
         self.sample_rate = sample_rate
-        self.dest = Path(out_dir) / output_name(fmt)
+        self.dest = Path(out_dir) / (dest_name or output_name(fmt))
         self.tmp = self.dest.with_name(f"{self.dest.stem}.part{self.dest.suffix}")
+        if dest_name:
+            try:
+                self.dest.parent.mkdir(exist_ok=True)
+            except OSError as e:
+                raise EncodeError(f"the folder of {dest_name} cannot be made ({e})") from None
         self.written = 0
         self.closed = False
         try:

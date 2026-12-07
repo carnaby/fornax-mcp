@@ -94,18 +94,36 @@ describe('built-in type packs', () => {
 
   test('tts: contract, tools and commands; text_file is optional', () => {
     const pack = loadPack(shippedPack('tts')!);
-    expect(pack.contract).toMatchObject({ name: 'tts', version: 1, max_runtime_s: 3600 });
+    expect(pack.contract).toMatchObject({ name: 'tts', version: 2, max_runtime_s: 3600 });
     expect(pack.contract).not.toHaveProperty('default_priority');
     expect(Object.keys(pack.contract.inputs)).toEqual(['text_file']);
     expect(pack.contract.inputs.text_file).toMatchObject({ extensions: ['.txt', '.md'], max_mb: 1, required: false });
     const props = pack.contract.params.properties;
-    expect(Object.keys(props).sort()).toEqual(['format', 'model', 'speed', 'text', 'voice']);
+    expect(Object.keys(props).sort()).toEqual(['format', 'model', 'segment_files', 'segments', 'speed', 'text', 'voice']);
     expect(props.text).toMatchObject({ type: 'string', maxLength: 2000 });
     expect(props.model).toMatchObject({ enum: ['piper', 'omnivoice'], default: 'piper' });
     expect(props.voice).toMatchObject({ enum: ['lili', 'klara', 'peter'] });
     expect(props.voice).not.toHaveProperty('default');
     expect(props.format).toMatchObject({ enum: ['mp3', 'opus', 'wav'], default: 'mp3' });
     expect(props.speed).toMatchObject({ type: 'number', minimum: 0.5, maximum: 2, default: 1 });
+    // A dialogue in one job: the segments reach run.py only through params.json.
+    expect(props.segments).toMatchObject({
+      type: 'array',
+      maxItems: 200,
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['text'],
+        properties: {
+          text: { type: 'string', maxLength: 2000 },
+          voice: { enum: ['lili', 'klara', 'peter'] },
+          pause_ms: { type: 'integer', minimum: 0, maximum: 10000 },
+        },
+      },
+    });
+    expect(Object.keys((props.segments as { items: { properties: object } }).items.properties).sort()).toEqual(['pause_ms', 'text', 'voice']);
+    expect(props.segments).not.toHaveProperty('default');
+    expect(props.segment_files).toMatchObject({ type: 'boolean', default: false });
     expect(pack.contract.description.length).toBeLessThanOrEqual(500);
     expect(pack.impl.tools).toEqual(['python', 'ffmpeg']);
     const tools = { python: 'py', ffmpeg: 'ff' };

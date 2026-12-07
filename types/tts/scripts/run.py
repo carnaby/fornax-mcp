@@ -44,12 +44,70 @@ def read_params(params_path):
     return params
 
 
+def remove_segments(out_dir, files):
+    """Removes the segment files a failed job delivered and their folder once it is empty."""
+    remove_quietly(*files)
+    try:
+        (Path(out_dir) / "segments").rmdir()
+    except OSError:
+        pass  # not made, or something else is in it
+
+
 def read_request(params_path, text_file):
+    """The request, its text as one Prepared (for segments: all of them, for the meta) and, for segments, each
+    segment's own Prepared (else None)."""
     request = lib.resolve(read_params(params_path), text_file)
+    if request.segments is not None:
+        parts = []
+        for n, segment in enumerate(request.segments, 1):
+            try:
+                parts.append(lib.prepare(segment.text, markdown=False))
+            except lib.Rejected as e:
+                raise lib.Rejected(f"segment {n}: {e}") from None
+        whole = lib.Prepared([p for part in parts for p in part.paragraphs], sum(part.characters for part in parts))
+        return request, whole, parts
     if request.text_file:
         path = Path(request.text_file)
-        return request, lib.prepare(lib.decode_text(path.read_bytes()), markdown=path.suffix.lower() == ".md")
-    return request, lib.prepare(request.text, markdown=False)
+        return request, lib.prepare(lib.decode_text(path.read_bytes()), markdown=path.suffix.lower() == ".md"), None
+    return request, lib.prepare(request.text, markdown=False), None
+
+
+def speak_text(engine, request, prepared, encoder):
+    plan = lib.speech_plan(prepared, engine.per_paragraph)
+    unit = "paragraph" if engine.per_paragraph else "chunk"
+    for i, (text, pause) in enumerate(plan, 1):
+        if pause:
+            encoder.write(lib.silence(pause, engine.sample_rate))
+        for block in engine.speak(text, request.speed):
+            encoder.write(block)
+        progress(0.98 * i / len(plan), f"{unit} {i}/{len(plan)}")
+
+
+def speak_segments(engine, request, parts, encoder, ffmpeg, out_dir, encoders, delivered):
+    """Speaks each segment after its pause into `encoder` and, with segment_files, into a file of its own as well
+    (finished before the next segment starts; no pause before it). Every encoder made is added to `encoders` (for
+    abort on a failure); each finished segment file is added to `delivered` as (name, path, meta)."""
+    n = len(request.segments)
+    for i, (segment, part) in enumerate(zip(request.segments, parts), 1):
+        if segment.pause_s:
+            encoder.write(lib.silence(segment.pause_s, engine.sample_rate))
+        own = None
+        if request.segment_files:
+            name = lib.segment_file_name(i, n, request.format)
+            own = Encoder(ffmpeg, engine.sample_rate, request.format, out_dir, name)
+            encoders.append(own)
+        targets = (encoder, own) if own is not None else (encoder,)
+        for text, pause in lib.speech_plan(part, engine.per_paragraph):
+            if pause:  # a pause inside the segment belongs to its file too
+                for target in targets:
+                    target.write(lib.silence(pause, engine.sample_rate))
+            for block in engine.speak(text, request.speed, segment.voice):
+                for target in targets:
+                    target.write(block)
+        if own is not None:
+            meta = lib.segment_meta(i, segment.voice, own.seconds, part.characters)
+            delivered.append((name, own.finish(), meta))
+        progress(0.98 * i / n, f"segment {i}/{n}")
 
 
 def main(argv=None):
@@ -65,63 +123,86 @@ def main(argv=None):
     a = p.parse_args(argv)
     started = time.monotonic()
     try:
-        request, prepared = read_request(a.params, a.text_file or None)
+        request, prepared, parts = read_request(a.params, a.text_file or None)
     except lib.Rejected as e:
         return fail(INVALID, str(e))
     except OSError as e:
         return fail(FAILED, f"the job's files cannot be read ({lib.one_line(e)})")
     except Exception as e:  # a fault of the pack, not of the request: retried like any other failure
         return fail(FAILED, lib.failure_text(e, "the text could not be prepared"))
-    say(f"{request.model}, voice {request.voice}, {request.format}, speed {request.speed}: {prepared.characters} characters in {len(prepared.paragraphs)} paragraphs, {prepared.chunks} chunks")
+    if request.segments is None:
+        say(f"{request.model}, voice {request.voice}, {request.format}, speed {request.speed}: {prepared.characters} characters in {len(prepared.paragraphs)} paragraphs, {prepared.chunks} chunks")
+        voices = [request.voice]
+    else:
+        voices = list(dict.fromkeys(segment.voice for segment in request.segments))
+        say(f"{request.model}, {len(request.segments)} segments in {len(voices)} voices, {request.format}, speed {request.speed}: {prepared.characters} characters")
 
     try:
         import synth
     except ImportError as e:
         return broken_environment(e)
     try:
-        engine = synth.load(request.model, request.voice)
+        engine = synth.load(request.model, voices[0])
     except ImportError as e:
         return broken_environment(e)
     except synth.Unavailable as e:
         return fail(ENVIRONMENT, str(e))
     except Exception as e:  # a model that does not load is retried (exit 1)
         return fail(FAILED, lib.failure_text(e, f"the {request.model} model did not load"))
+    if request.segments is not None:
+        # Every voice before anything is spoken: a missing clip fails the job now, not after minutes of speech.
+        for voice in voices:
+            try:
+                engine.prepare_voice(voice)
+            except synth.Unavailable as e:
+                return fail(ENVIRONMENT, str(e))
+            except Exception as e:
+                return fail(FAILED, lib.failure_text(e, f"the voice {voice} could not be prepared"))
     say(f"the model is ready after {time.monotonic() - started:.1f} s")
-    plan = lib.speech_plan(prepared, engine.per_paragraph)
     try:
         encoder = Encoder(a.ffmpeg, engine.sample_rate, request.format, a.out)
     except ToolError as e:
         return fail(ENVIRONMENT, str(e))
-    unit = "paragraph" if engine.per_paragraph else "chunk"
+    encoders, delivered = [encoder], []
+
+    def undo():
+        for each in encoders:
+            each.abort()  # a finished encoder is left as it is
+        remove_segments(a.out, [entry[1] for entry in delivered])
+
     try:
-        for i, (text, pause) in enumerate(plan, 1):
-            if pause:
-                encoder.write(lib.silence(pause, engine.sample_rate))
-            for block in engine.speak(text, request.speed):
-                encoder.write(block)
-            progress(0.98 * i / len(plan), f"{unit} {i}/{len(plan)}")
+        if request.segments is None:
+            speak_text(engine, request, prepared, encoder)
+        else:
+            speak_segments(engine, request, parts, encoder, a.ffmpeg, a.out, encoders, delivered)
         duration = encoder.seconds
-        meta = lib.output_meta(request, prepared, engine.sample_rate, duration, time.monotonic() - started, engine.meta())
+        make_meta = lib.output_meta if request.segments is None else lib.segments_meta
+        meta = make_meta(request, prepared, engine.sample_rate, duration, time.monotonic() - started, engine.meta())
         path = encoder.finish()
+    except ToolError as e:  # ffmpeg stopped running between two segments
+        undo()
+        return fail(ENVIRONMENT, str(e))
     except EncodeError as e:
-        encoder.abort()
+        undo()
         return fail(FAILED, str(e))
     except Exception as e:  # out of memory or any other failure while speaking: retried
-        encoder.abort()
+        undo()
         return fail(FAILED, lib.failure_text(e))
     except BaseException:
-        encoder.abort()
+        undo()
         raise
     outputs = Path(a.out) / "outputs.json"
+    listed = {path.name: {"meta": meta}}
+    listed.update((name, {"meta": segment}) for name, _, segment in delivered)
     try:
-        outputs.write_text(json.dumps({path.name: {"meta": meta}}, ensure_ascii=False), encoding="utf-8")
+        outputs.write_text(json.dumps(listed, ensure_ascii=False), encoding="utf-8")
     except OSError as e:
         remove_quietly(path, outputs)
+        remove_segments(a.out, [entry[1] for entry in delivered])
         return fail(FAILED, f"outputs.json could not be written ({lib.one_line(e)})")
     progress(1.0, "done")
     say(f"{path.name}: {duration:.1f} s of speech in {meta['seconds']} s")
     return OK
-
 
 if __name__ == "__main__":
     raise SystemExit(main())
