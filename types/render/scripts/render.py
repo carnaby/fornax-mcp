@@ -16,7 +16,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import bpy  # noqa: E402
 from blender_gpu import enable_gpu  # noqa: E402
-from render_lib import EEVEE_REFUSED, EXTENSIONS, FILE_FORMATS, InvalidParams, backend_label, encoding_line, engine_of, eevee_engine_id, first_file_strip, first_refused_node, frame_name, frames, gpu_settings, outputs_entry, preview_name, preview_size, probe_eevee, progress_line, samples_for, script_args, timing_line, video_args, video_entry  # noqa: E402
+from render_lib import EEVEE_REFUSED, EXTENSIONS, FILE_FORMATS, InvalidParams, backend_label, encoding_line, engine_of, eevee_ready, first_file_strip, first_refused_node, frame_name, frames, gpu_settings, outputs_entry, preview_name, preview_size, probe_eevee, progress_line, samples_for, script_args, timing_line, video_args, video_entry  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
@@ -198,10 +198,9 @@ def main():
         print(f"render: Cycles on {kind} ({', '.join(names)})", file=sys.stderr, flush=True)
     else:
         # Spec 15 § 4.2: the check's result is not known here; a failing probe is exit 2, so the type stays offered.
-        backend, reason = probe_eevee(bpy.app.binary_path, os.path.join(HERE, "eevee_probe.py"))
-        eevee_id = eevee_engine_id(engine_ids())
-        if backend is None or eevee_id is None:
-            print(f"render: the Eevee test render failed: {reason or 'this Blender has no Eevee'}", file=sys.stderr, flush=True)
+        eevee_id, backend, reason = eevee_ready(engine_ids(), lambda: probe_eevee(bpy.app.binary_path, os.path.join(HERE, "eevee_probe.py")))
+        if eevee_id is None:
+            print(f"render: the Eevee test render failed: {reason}", file=sys.stderr, flush=True)
             leave(2, EEVEE_REFUSED)
 
     muted = mute_file_outputs()

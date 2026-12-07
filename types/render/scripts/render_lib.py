@@ -94,6 +94,16 @@ def eevee_engine_id(ids):
     return next((i for i in ids if i.startswith("BLENDER_EEVEE")), None)
 
 
+def eevee_ready(ids, probe):
+    """render.py's Eevee gate: (engine id, raw backend, None) when Eevee works, (None, None, reason) otherwise. The
+    engine id is checked first: probe() (probe_eevee) costs a Blender of its own."""
+    eevee_id = eevee_engine_id(ids)
+    if eevee_id is None:
+        return None, None, "this Blender has no Eevee"
+    backend, reason = probe()
+    return (eevee_id, backend, None) if backend else (None, None, reason)
+
+
 def engine_of(params):
     """The server fills the default (cycles); a job file without it is a v2 job: Cycles. Any other engine is invalid
     (the server's enum refuses it first), never taken for Eevee."""

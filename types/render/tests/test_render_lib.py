@@ -9,7 +9,7 @@ from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 
-from render_lib import DEFAULT_SAMPLES, EEVEE_REFUSED, ENVIRONMENT_MAX, MAX_FRAMES, InvalidParams, backend_label, check_args, eevee_engine_id, eevee_text, encoding_line, engine_of, environment_line, ffmpeg_version, first_file_strip, first_refused_node, frame_name, frames, gpu_backend, gpu_settings, has_libx264, outputs_entry, preview_name, preview_size, probe_result, progress_line, refused_node, samples_for, script_args, timing_line, video_args, video_entry  # noqa: E402
+from render_lib import DEFAULT_SAMPLES, EEVEE_REFUSED, ENVIRONMENT_MAX, MAX_FRAMES, InvalidParams, backend_label, check_args, eevee_engine_id, eevee_ready, eevee_text, encoding_line, engine_of, environment_line, ffmpeg_version, first_file_strip, first_refused_node, frame_name, frames, gpu_backend, gpu_settings, has_libx264, outputs_entry, preview_name, preview_size, probe_result, progress_line, refused_node, samples_for, script_args, timing_line, video_args, video_entry  # noqa: E402
 
 
 class ScriptArgs(unittest.TestCase):
@@ -213,6 +213,21 @@ class Engine(unittest.TestCase):
         self.assertEqual(timing_line("eevee", 150, 98.24), "render: 150 frame(s) with Eevee in 98.2 s (0.65 s per frame)")
         self.assertEqual(timing_line("cycles", 1, 3.75), "render: 1 frame(s) with Cycles in 3.8 s (3.75 s per frame)")
         self.assertEqual(timing_line("cycles", 0, 0.0), "render: 0 frame(s) with Cycles in 0.0 s (0.00 s per frame)")
+
+    def test_a_blender_without_eevee_is_refused_before_the_probe(self):
+        probed = []
+
+        def probe():
+            probed.append(True)
+            return "OPENGL", None
+        self.assertEqual(eevee_ready(["BLENDER_WORKBENCH", "CYCLES"], probe), (None, None, "this Blender has no Eevee"))
+        self.assertEqual(probed, [])  # the probe costs a Blender of its own
+        self.assertEqual(eevee_ready(["BLENDER_EEVEE", "CYCLES"], probe), ("BLENDER_EEVEE", "OPENGL", None))
+        self.assertEqual(probed, [True])
+
+    def test_a_failing_probe_gives_its_reason(self):
+        self.assertEqual(eevee_ready(["BLENDER_EEVEE_NEXT"], lambda: (None, "the test render gave no result")),
+                         (None, None, "the test render gave no result"))
 
     def test_the_refusal_names_the_way_out(self):
         self.assertEqual(EEVEE_REFUSED, 'Eevee does not work on this worker (list_job_types says "Eevee unavailable"); use engine cycles')
