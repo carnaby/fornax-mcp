@@ -1,3 +1,4 @@
+import { byText } from '@fornax/protocol';
 import { eq } from 'drizzle-orm';
 import type { Db } from '../db/client.js';
 import { tokens } from '../db/schema.js';
@@ -11,11 +12,7 @@ export function ownerName(db: Db, tokenId: string): string | null {
   return db.select({ name: tokens.name }).from(tokens).where(eq(tokens.id, tokenId)).get()?.name ?? null;
 }
 
-/** Spec 09 § 2.4: who submitted a job, in a sentence: "by <agent>", else "by token <name>", else nothing. */
-export function byText(agent: string | null, owner: string | null): string {
-  if (agent) return `by ${agent}`;
-  return owner ? `by token ${owner}` : '';
-}
+export { byText };
 
 /** When a running lease ends at the latest: start plus params.minutes; null for other types or without an integer minutes. */
 export function leaseEndsBy(r: { type: string; params: Record<string, unknown>; startedAt: Date | null }): Date | null {

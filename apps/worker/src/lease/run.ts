@@ -1,5 +1,5 @@
 import { setTimeout as sleep } from 'node:timers/promises';
-import type { ClientJobView, Priority } from '@fornax/protocol';
+import { byText, type ClientJobView, type Priority } from '@fornax/protocol';
 import { ApiError, isTransient } from '../api.js';
 import { oneLine } from '../checks.js';
 import type { ClientApi } from '../client-api.js';
@@ -84,8 +84,6 @@ const endedText = (v: ClientJobView): string =>
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const pad2 = (n: number) => String(n).padStart(2, '0');
-/** Who submitted a job, in a sentence: "by <agent>", else "by token <name>", else nothing. */
-const byText = (agent: string | null, owner: string | null): string => (agent ? `by ${agent}` : owner ? `by token ${owner}` : '');
 
 /** The line for the holder when a high-priority job starts to wait; null while none waits or an older server sends nothing. */
 const highWaitingLine = (v: ClientJobView): string | null => {

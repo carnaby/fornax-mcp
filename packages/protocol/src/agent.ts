@@ -8,3 +8,9 @@ export function agentProblem(value: string): string | null {
   const ok = value.length <= AGENT_MAX && AGENT.test(value) && !/^[- ]/.test(value) && !value.endsWith(' ');
   return ok ? null : AGENT_RULE;
 }
+
+/** Spec 09 § 2.4: who submitted a job, in a sentence: "by <agent>", else "by token <name>", else nothing. */
+export function byText(agent: string | null, owner: string | null): string {
+  if (agent) return `by ${agent}`;
+  return owner ? `by token ${owner}` : '';
+}
