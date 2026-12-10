@@ -101,7 +101,7 @@ class SegmentOutputTest(unittest.TestCase):
         self.assertEqual(meta["voice"], "klara")
         self.assertEqual(meta["characters"], 6)
 
-    def test_segments_meta_names_the_voices_spoken_not_an_unused_job_voice(self):
+    def test_segments_meta_keeps_the_job_voice_and_lists_the_voices_spoken(self):
         r = lib.resolve(seg_params([{"text": "A.", "voice": "klara"}], model="omnivoice", voice="peter"), None)
         meta = lib.segments_meta(r, lib.Prepared([["A."]], 2), 24000, 1.0, 1.0, {})
         self.assertEqual((meta["voice"], meta["voices"]), ("peter", "klara"))

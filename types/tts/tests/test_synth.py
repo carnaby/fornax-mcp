@@ -120,6 +120,9 @@ class PiperTest(EngineCase):
         with self.modules():
             engine = synth.load("piper", "lili")
             self.assertEqual(b"".join(engine.speak("Prvá. Druhá.", 1.0, "klara")), b"".join(engine.speak("Prvá. Druhá.", 1.0)))
+        # Nothing else is loaded for the given voice: the one pinned model speaks both times.
+        self.assertEqual([entry for entry in self.log if entry[0] == "load"], [("load", str(self.dir / "piper" / "sk_SK-lili-medium.onnx"))])
+        self.assertEqual([entry[0] for entry in self.log].count("synthesize"), 2)
 
     def test_piper_hands_over_a_paragraph_sentence_by_sentence(self):
         # A paragraph is never held whole in memory: each of Piper's sentences goes out as it is spoken.
