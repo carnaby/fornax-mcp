@@ -9,7 +9,7 @@ import { offeredTypes, typeView } from '../domain/job-types.js';
 import { MAX_MCP_JOB_WAIT_S, waitForJobChange } from '../domain/job-wait.js';
 import { queueStatus } from '../domain/maintenance.js';
 import { requeueJob, setJobPriority } from '../domain/priority.js';
-import type { Identity } from '../domain/tokens.js';
+import { type Identity, pendingText } from '../domain/tokens.js';
 import { workerOnline } from '../domain/worker-state.js';
 import type { RouteDeps } from '../http/deps.js';
 import { archiveUrl, resultUrl } from '../http/links.js';
@@ -44,7 +44,7 @@ const STOPS = { readOnlyHint: false, destructiveHint: true, idempotentHint: fals
  */
 export async function runBlocks(ctx: McpContext, fn: (me: Identity) => Block[] | Promise<Block[]>): Promise<ToolResult> {
   const caller = ctx.caller;
-  if (caller.kind === 'pending') return { content: [text(`this token is waiting for approval; fingerprint ${caller.fingerprint}`)], isError: true };
+  if (caller.kind === 'pending') return { content: [text(pendingText(caller.fingerprint))], isError: true };
   try {
     return { content: await fn(caller.identity) };
   } catch (e) {

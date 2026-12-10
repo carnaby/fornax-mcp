@@ -8,6 +8,10 @@ import { finishJob } from './finish.js';
 
 export const INVITE_TTL_MS = 86_400_000;
 
+/** Spec 19 § 4: what a pending token is told, by REST and MCP alike: what it is and what to do. */
+export const pendingText = (fingerprint: string): string =>
+  `this token is waiting for approval (fingerprint ${fingerprint}): ask the user to have the server's admin approve it; the admin compares the fingerprint with the one the pairing page showed`;
+
 export type Identity = { tokenId: string; name: string; role: TokenRole };
 export type Resolved = { kind: 'active'; identity: Identity } | { kind: 'pending'; fingerprint: string; role: TokenRole } | null;
 

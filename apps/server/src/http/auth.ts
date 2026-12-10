@@ -1,6 +1,6 @@
 import type { TokenRole } from '@fornax/protocol';
 import type { FastifyReply, FastifyRequest } from 'fastify';
-import { type Identity, resolveToken } from '../domain/tokens.js';
+import { type Identity, pendingText, resolveToken } from '../domain/tokens.js';
 import type { RouteDeps } from './deps.js';
 
 declare module 'fastify' {
@@ -18,7 +18,7 @@ export function bearerOf(req: FastifyRequest): string | null {
 export function authorize(deps: RouteDeps, raw: string | null, role: TokenRole, reply: FastifyReply): Identity | null {
   const r = raw ? resolveToken(deps.db, raw, deps.clock()) : null;
   if (r?.kind === 'pending') {
-    void reply.code(403).send({ error: 'pending', message: `this token is waiting for approval; fingerprint ${r.fingerprint}` });
+    void reply.code(403).send({ error: 'pending', message: pendingText(r.fingerprint) });
     return null;
   }
   // A token of the other role is answered like an unknown one.

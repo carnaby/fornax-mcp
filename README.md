@@ -115,7 +115,9 @@ running job of yours back to the queue, or with `idle: true` back as idle; it st
 (the name other agents reach them by): every client sees who runs and who waits, so whoever waits knows whom to ask.
 
 `get_job` takes `wait_seconds` (up to 25) and the `change` of the previous answer and then answers as soon as the job
-changes. While a job waits, `note` says why in one sentence (the worker is offline, the type is not offered, other
+changes; with `until: "finished"` instead it waits only for the job to end (succeeded, failed or canceled), not for
+its progress. A running job's `ends_in_s` estimates the seconds it still needs at the pace of its progress so far
+(`null` before 5 %). While a job waits, `note` says why in one sentence (the worker is offline, the type is not offered, other
 programs hold the GPU, or the jobs ahead of it).
 
 One `file_id` from `create_upload` can be the input of several of your jobs; a file no job uses is deleted after 24
@@ -123,7 +125,8 @@ hours (`FORNAX_ORPHAN_UPLOAD_HOURS`). An input can also name an output of your o
 `job:<job_id>:<output name>` (e.g. `{"audio": "job:<tts job_id>:speech.wav"}` for `transcribe` after `tts`), with no
 download and upload; it must fit the input's extensions and size limit like an uploaded file. To reuse an output again,
 pass the same `job:<job_id>:<output name>` reference, not the file id shown in `inputs`. A finished job's `get_job`
-lists its outputs 20 at a time (`outputs_offset` for the next ones) and gives `archive_url`, a link valid 24 hours to
+lists its outputs 20 at a time, in the order the job type lists them (e.g. `video.mp4` before the frames of a render;
+`outputs_offset` for the next ones) and gives `archive_url`, a link valid 24 hours to
 one ZIP of all outputs and the log (`null` until there are outputs). `get_output` returns an image as a preview plus a
 download link, a text or JSON output as text in parts (`max_bytes`, up to 60 kB; pass `next_offset` as `offset` for the
 next part; a log without `offset` starts with its end), and anything else as a download link valid 24 hours.
@@ -138,7 +141,7 @@ All with `Authorization: Bearer <token>`:
 | `POST /api/files?name=<file name>` | upload a file (streamed body) → `{id, name, size, …}` (`id` is the file id for `inputs`) |
 | `POST /api/uploads` | a one-time upload link (`PUT /api/uploads/<signed>`, no token) |
 | `POST /api/jobs` | submit `{type, params, inputs, priority?, group?, agent?, callback_url?}`; `priority` is `high`, `normal` or `idle` (`low` is taken as `normal`), without it the type's `default_priority`; `agent` is the name other agents reach you by (at most 80 characters: ASCII letters and digits, space and `. _ : / -`, not starting with `-` or a space, not ending with a space), shown to every client; an `inputs` value is a file id or `job:<job_id>:<output name>`, an output of your own succeeded job |
-| `GET /api/jobs`, `GET /api/jobs/:id` | list, details, outputs, result page link; one job also has `worker` and `note` (why it waits); a running one also has `high_waiting` (how many high-priority jobs wait for the card) and `high_waiting_first` (`{agent, owner, since}` of the earliest of them), else both are `null` |
+| `GET /api/jobs`, `GET /api/jobs/:id` | list, details, outputs, result page link; one job also has `worker` and `note` (why it waits); a running one also has `high_waiting` (how many high-priority jobs wait for the card) and `high_waiting_first` (`{agent, owner, since}` of the earliest of them), else both are `null`; `ends_in_s` is a running job's estimated remaining seconds (`null` before 5 % progress) |
 | `GET /api/jobs/:id?wait=25&change=<change>` | answers as soon as the job's `change` differs (at the latest after `wait` seconds, at most 30): wait instead of polling |
 | `POST /api/jobs/:id/cancel` | cancel |
 | `POST /api/jobs/:id/priority` | body `{"priority":"high"}` (`normal`, `idle`); a waiting job of yours, placed as if it were new |

@@ -20,7 +20,7 @@ describe('authentication', () => {
     const raw = generateToken('alice');
     const res = await t.app.inject({ method: 'GET', url: '/api/whoami', headers: bearer(raw) });
     expect(res.statusCode).toBe(403);
-    expect(res.json()).toEqual({ error: 'pending', message: `this token is waiting for approval; fingerprint ${fingerprint(raw)}` });
+    expect(res.json()).toEqual({ error: 'pending', message: `this token is waiting for approval (fingerprint ${fingerprint(raw)}): ask the user to have the server's admin approve it; the admin compares the fingerprint with the one the pairing page showed` });
     expect(resolveToken(t.db, raw, t.clock.now)?.kind).toBe('pending');
   });
 

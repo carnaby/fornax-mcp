@@ -107,8 +107,8 @@ describe('the MCP endpoint', () => {
       const r = await callTool(client, tool.name, ARGS[tool.name] ?? {});
       expect(r, tool.name).toEqual({
         isError: true,
-        blocks: [{ type: 'text', text: `this token is waiting for approval; fingerprint ${fingerprint(raw)}` }],
-        text: `this token is waiting for approval; fingerprint ${fingerprint(raw)}`,
+        blocks: [{ type: 'text', text: `this token is waiting for approval (fingerprint ${fingerprint(raw)}): ask the user to have the server's admin approve it; the admin compares the fingerprint with the one the pairing page showed` }],
+        text: `this token is waiting for approval (fingerprint ${fingerprint(raw)}): ask the user to have the server's admin approve it; the admin compares the fingerprint with the one the pairing page showed`,
       });
     }
   });
