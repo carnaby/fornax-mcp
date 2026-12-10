@@ -74,7 +74,7 @@ export const clientRoutes: FastifyPluginAsync<RouteDeps> = async (app, deps) => 
       }),
       req.query,
     );
-    return { jobs: listJobs(deps.db, req.identity!.tokenId, q).map((r) => jobView(deps.db, r)) };
+    return { jobs: listJobs(deps.db, req.identity!.tokenId, q).map((r) => jobView(deps.db, r, deps.clock())) };
   });
 
   // Spec 05a 5.1: with `wait`, answer when the job's change differs from `change`, at the latest after `wait` seconds.
@@ -86,7 +86,7 @@ export const clientRoutes: FastifyPluginAsync<RouteDeps> = async (app, deps) => 
   });
 
   app.post<{ Params: { id: string } }>('/jobs/:id/cancel', async (req) =>
-    jobView(deps.db, cancelJob(deps.db, req.identity!.tokenId, req.params.id, deps.clock())),
+    jobView(deps.db, cancelJob(deps.db, req.identity!.tokenId, req.params.id, deps.clock()), deps.clock()),
   );
 
   // Spec 07 § 4.1: the caller's own jobs only (another owner's job answers 404, like cancel).

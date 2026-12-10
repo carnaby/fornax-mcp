@@ -42,15 +42,15 @@ describe('submit (spec 07 § 4.1, § 4.4)', () => {
   test('without a priority the type decides: batch is idle, render is normal', async () => {
     const b = await job(undefined, 'batch');
     const r = await job(undefined, 'render');
-    expect(jobView(t.db, b).priority).toBe('idle');
-    expect(jobView(t.db, r).priority).toBe('normal');
+    expect(jobView(t.db, b, t.clock.now).priority).toBe('idle');
+    expect(jobView(t.db, r, t.clock.now).priority).toBe('normal');
     expect(fresh(b).idleSince).toEqual(b.createdAt);
     expect(fresh(r).idleSince).toBeNull();
   });
 
   test('an explicit priority wins over the type', async () => {
     const b = await job('normal', 'batch');
-    expect(jobView(t.db, b).priority).toBe('normal');
+    expect(jobView(t.db, b, t.clock.now).priority).toBe('normal');
   });
 });
 
@@ -65,8 +65,8 @@ describe('claim and position (spec 07 § 2.2)', () => {
     const n1 = await job('normal');
     moveJob(t.db, i1.id, { to: 'top' });
     expect(queueOrder(t.db)).toEqual(ids(i1, n1));
-    expect(jobView(t.db, fresh(n1)).position).toBe(1);
-    expect(jobView(t.db, fresh(i1)).position).toBeNull();
+    expect(jobView(t.db, fresh(n1), t.clock.now).position).toBe(1);
+    expect(jobView(t.db, fresh(i1), t.clock.now).position).toBeNull();
     expect(claimJob(t.db, t.clock.now)!.id).toBe(n1.id);
   });
 
@@ -99,9 +99,9 @@ describe('changing the priority (spec 07 § 2.3)', () => {
 
   test('a changed priority changes get_job change even when the position stays (deferred 07 #3)', async () => {
     const n1 = await job('normal');
-    const before = jobView(t.db, fresh(n1));
+    const before = jobView(t.db, fresh(n1), t.clock.now);
     setJobPriority(t.db, n1.id, 'high', t.clock.now, null);
-    const after = jobView(t.db, fresh(n1));
+    const after = jobView(t.db, fresh(n1), t.clock.now);
     expect(after.position).toBe(before.position);
     expect(after.change).not.toBe(before.change);
   });
@@ -121,7 +121,7 @@ describe('changing the priority (spec 07 § 2.3)', () => {
     claimJob(t.db, t.clock.now);
     expect(failure(() => setJobPriority(t.db, mine.id, 'idle', t.clock.now, mine.ownerTokenId)).status).toBe(409);
     setJobPriority(t.db, other.id, 'idle', t.clock.now, other.ownerTokenId);
-    expect(jobView(t.db, fresh(other)).priority).toBe('idle');
+    expect(jobView(t.db, fresh(other), t.clock.now).priority).toBe('idle');
   });
 });
 
@@ -134,7 +134,7 @@ describe('Start all (spec 07 § 2.3)', () => {
     moveJob(t.db, i2.id, { before: i1.id });
     expect(startIdle(t.db, t.clock.now)).toBe(2);
     expect(queueOrder(t.db)).toEqual(ids(h1, n1, i2, i1));
-    expect([fresh(i1), fresh(i2)].map((r) => jobView(t.db, r).priority)).toEqual(['normal', 'normal']);
+    expect([fresh(i1), fresh(i2)].map((r) => jobView(t.db, r, t.clock.now).priority)).toEqual(['normal', 'normal']);
     expect(startIdle(t.db, t.clock.now)).toBe(0);
   });
 });

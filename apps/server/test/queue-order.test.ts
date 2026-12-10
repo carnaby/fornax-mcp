@@ -73,7 +73,7 @@ describe('a new job is placed (spec 06 2.1.2)', () => {
   test('submit answers with the place already set', async () => {
     await job('normal');
     const h = await job('high');
-    expect(jobView(t.db, h).position).toBe(1);
+    expect(jobView(t.db, h, t.clock.now).position).toBe(1);
   });
 });
 
@@ -126,11 +126,11 @@ describe('claim and position follow the order', () => {
     const b = await job('normal');
     const c = await job('normal');
     announce(t.db, [renderContract, transcribeContract], t.clock.now);
-    expect(jobView(t.db, fresh(a)).position).toBeNull();
-    expect(jobView(t.db, fresh(b)).position).toBe(1);
+    expect(jobView(t.db, fresh(a), t.clock.now).position).toBeNull();
+    expect(jobView(t.db, fresh(b), t.clock.now).position).toBe(1);
     moveJob(t.db, c.id, { before: a.id });
     expect(queueOrder(t.db)).toEqual(ids(c, a, b));
-    expect(jobView(t.db, fresh(c)).position).toBe(1);
+    expect(jobView(t.db, fresh(c), t.clock.now).position).toBe(1);
     expect(claimJob(t.db, t.clock.now)?.id).toBe(c.id);
     expect(claimJob(t.db, t.clock.now)?.id).toBe(b.id);
     expect(queueOrder(t.db)).toEqual(ids(a));

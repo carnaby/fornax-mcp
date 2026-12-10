@@ -206,7 +206,21 @@ function highWaiting(db: Db, row: JobRow): HighWaiting {
   };
 }
 
-export function jobView(db: Db, row: JobRow) {
+/** Below this progress the pace says too little for an estimate. */
+const ESTIMATE_FROM = 0.05;
+
+/**
+ * Spec 19 § 3: about how many seconds a running job still needs at the pace of its progress so far; null before 5 %,
+ * without a start, or when the job does not run. It changes with time, so it never enters jobChange.
+ */
+export function endsInS(row: { state: string; progress: number | null; startedAt: Date | null }, now: Date): number | null {
+  const p = row.progress;
+  if (row.state !== 'running' || row.startedAt === null || p === null || p < ESTIMATE_FROM) return null;
+  const elapsed = Math.max(0, now.getTime() - row.startedAt.getTime()) / 1000;
+  return Math.round((elapsed * (1 - Math.min(p, 1))) / p);
+}
+
+export function jobView(db: Db, row: JobRow, now: Date) {
   const view = {
     id: row.id,
     type: row.type,
@@ -234,6 +248,7 @@ export function jobView(db: Db, row: JobRow) {
     ...view,
     high_waiting: high.count,
     high_waiting_first: first,
+    ends_in_s: endsInS(row, now),
     change: jobChange({ ...view, high_waiting: high.count, high_waiting_first_id: high.first?.id ?? null }),
   };
 }
@@ -306,5 +321,5 @@ export function jobNote(db: Db, config: Config, row: JobRow, worker: WorkerView,
 /** One job with the worker's state and the note (spec 05a 5.2): the answer to a submit and to a single job. */
 export function jobDetail(db: Db, config: Config, row: JobRow, now: Date) {
   const worker = workerOnline(db, now);
-  return { ...jobView(db, row), worker, note: jobNote(db, config, row, worker, now) };
+  return { ...jobView(db, row, now), worker, note: jobNote(db, config, row, worker, now) };
 }

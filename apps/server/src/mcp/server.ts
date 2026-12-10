@@ -171,7 +171,7 @@ export function buildMcpServer(ctx: McpContext): McpServer {
         limit: z.number().int().min(1).max(200).default(20),
       }),
     },
-    (a) => runJson(ctx, (me) => ({ jobs: listJobs(db, me.tokenId, a).map((r) => ({ ...outputsSummary(shortParams(jobView(db, r))), result_url: resultUrl(deps, r) })) })),
+    (a) => runJson(ctx, (me) => ({ jobs: listJobs(db, me.tokenId, a).map((r) => ({ ...outputsSummary(shortParams(jobView(db, r, deps.clock()))), result_url: resultUrl(deps, r) })) })),
   );
 
   server.registerTool('cancel_job', { title: T.cancel_job, description: D.cancel_job, annotations: CANCELS, inputSchema: z.strictObject({ job_id: jobId }) }, ({ job_id }) =>

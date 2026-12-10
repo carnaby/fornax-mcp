@@ -70,7 +70,7 @@ async function outputSection(deps: RouteDeps, job: JobRow, o: ManifestOutput): P
 }
 
 async function resultPage(deps: RouteDeps, job: JobRow): Promise<string> {
-  const view = jobView(deps.db, job);
+  const view = jobView(deps.db, job, deps.clock());
   const active = job.state === 'queued' || job.state === 'running';
   const outputs = await Promise.all((job.manifest?.outputs ?? []).map((o) => outputSection(deps, job, o)));
   const archive = archivePath(deps, job);
