@@ -116,6 +116,11 @@ class PiperTest(EngineCase):
         self.assertEqual(len(pcm), 2 * 5 * 4)
         self.assertEqual(engine.meta(), {"model_repo": "rhasspy/piper-voices", "revision": common.PIPER_REVISION, "piper_voice": "sk_SK-lili-medium"})
 
+    def test_piper_ignores_a_voice_given_when_speaking(self):
+        with self.modules():
+            engine = synth.load("piper", "lili")
+            self.assertEqual(b"".join(engine.speak("Prvá. Druhá.", 1.0, "klara")), b"".join(engine.speak("Prvá. Druhá.", 1.0)))
+
     def test_piper_hands_over_a_paragraph_sentence_by_sentence(self):
         # A paragraph is never held whole in memory: each of Piper's sentences goes out as it is spoken.
         with self.modules():
@@ -208,6 +213,18 @@ class OmniVoiceTest(EngineCase):
         self.assertEqual([entry[1] for entry in self.log if entry[0] == "prompt"], [str(voices / "klara.wav"), str(voices / "peter.wav")])
         self.assertEqual([entry[0] for entry in self.log].count("generate"), 1)
 
+    def test_an_unknown_voice_given_when_speaking_is_unavailable_and_nothing_is_spoken(self):
+        voices = self.dir / "voices"
+        voices.mkdir()
+        (voices / "voices.json").write_text(json.dumps({"klara": {"file": "klara.wav", "text": "A."}}), encoding="utf-8")
+        (voices / "klara.wav").write_bytes(b"RIFF")
+        with mock.patch.object(common, "VOICES_DIR", voices), self.modules():
+            engine = synth.load("omnivoice", "klara")
+            with self.assertRaisesRegex(synth.Unavailable, r"there is no voice nobody in "):
+                list(engine.speak("a", 1, "nobody"))
+            list(engine.speak("a", 1))
+        self.assertEqual([entry[0] for entry in self.log].count("generate"), 1)
+
     def test_no_cuda_is_unavailable(self):
         with self.modules(cuda=False), self.assertRaisesRegex(synth.Unavailable, r"PyTorch sees no CUDA device"):
             synth.load("omnivoice", "klara")
@@ -229,7 +246,7 @@ class OmniVoiceTest(EngineCase):
         (voices / "voices.json").write_text(json.dumps({"klara": {"file": "klara.wav", "text": "A."}, "peter": {"file": "peter.wav", "text": "B."}}), encoding="utf-8")
         (voices / "klara.wav").write_bytes(b"RIFF")
         with mock.patch.object(common, "VOICES_DIR", voices), self.modules():
-            self.assertEqual(synth.load("omnivoice", "klara").prompt, "PROMPT")
+            self.assertEqual(synth.load("omnivoice", "klara").prompts["klara"], "PROMPT")
             with self.assertRaisesRegex(synth.Unavailable, r"^the voice peter has no peter\.wav in "):
                 synth.load("omnivoice", "peter")
 

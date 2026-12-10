@@ -60,6 +60,13 @@ class SegmentResolveTest(unittest.TestCase):
                 (seg_params([{"text": "x" * 2000}] * 26), None,
                  r"^the segments have 52000 characters and one job speaks at most 50000: split the text into several jobs$"),
                 (seg_params("A."), None, r"^segments must be a list, not 'A\.'$"),
+                (seg_params(ok, segment_files="yes"), None, r"^segment_files must be true or false, not 'yes'$"),
+                (seg_params([{"text": "A.", "voice": 5}]), None, r"^segment 1: voice must be a string$"),
+                (seg_params([{"text": "A."}, {"text": "B.", "pause_ms": True}]), None,
+                 r"^segment 2: pause_ms must be an integer from 0 to 10000$"),
+                (seg_params([{"text": "A."}, {"voice": "lili"}]), None, r"^segment 2 must be an object with a text$"),
+                (seg_params([{"text": "A.", "voice": "lili"}], model="omnivoice"), None,
+                 r"^segment 1: omnivoice has no voice lili; its voices: klara, peter$"),
         ):
             with self.subTest(params=params), self.assertRaisesRegex(Rejected, sentence):
                 lib.resolve(params, text_file)
@@ -93,6 +100,11 @@ class SegmentOutputTest(unittest.TestCase):
         self.assertEqual(meta["voices"], "peter, klara")
         self.assertEqual(meta["voice"], "klara")
         self.assertEqual(meta["characters"], 6)
+
+    def test_segments_meta_names_the_voices_spoken_not_an_unused_job_voice(self):
+        r = lib.resolve(seg_params([{"text": "A.", "voice": "klara"}], model="omnivoice", voice="peter"), None)
+        meta = lib.segments_meta(r, lib.Prepared([["A."]], 2), 24000, 1.0, 1.0, {})
+        self.assertEqual((meta["voice"], meta["voices"]), ("peter", "klara"))
 
 
 if __name__ == "__main__":

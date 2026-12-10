@@ -79,7 +79,7 @@ class OmniVoiceEngine:
         self.sample_rate = self.model.sampling_rate
         self.voice = voice
         self.prompts = {}
-        self.prompt = self.prepare(voice, wav, text)
+        self.prepare(voice, wav, text)
 
     def prepare(self, voice, wav, text):
         """The clone prompt of a voice, made on its first use and kept."""
@@ -96,7 +96,7 @@ class OmniVoiceEngine:
 
     def speak(self, text, speed, voice=None):
         """`voice` None is the voice given at load; another voice is prepared on its first use."""
-        prompt = self.prompt if voice is None or voice == self.voice else self.prepare_voice(voice)
+        prompt = self.prepare_voice(voice or self.voice)
         self.torch.manual_seed(common.SEED)
         yield pcm(self.model.generate(text=text, language="sk", voice_clone_prompt=prompt, speed=speed)[0])
 
