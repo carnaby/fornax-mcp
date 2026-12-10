@@ -142,7 +142,7 @@ class SpeakTest(RunCase):
         code, out, err = self.run_job({"text": "Prepis je hotový. Výsledok nájdeš v schránke."})
         self.assertEqual(code, 0, err)
         self.assertEqual(self.outputs(), ["outputs.json", "speech.mp3"])
-        self.assertEqual(err.splitlines()[0], "tts: piper, voice lili, mp3, speed 1.0: 45 characters in 1 paragraphs, 1 chunks")
+        self.assertEqual(err.splitlines()[0], "tts: piper, voice lili, mp3, speed 1.0: 45 characters in 1 paragraph, 1 chunk")
         listed = json.loads((self.out / "outputs.json").read_text(encoding="utf-8"))
         self.assertEqual(list(listed), ["speech.mp3"])
         self.assertEqual(sorted(listed["speech.mp3"]["meta"]), sorted(["model", "voice", "format", "speed", "duration_s", "sample_rate", "characters", "paragraphs", "chunks", "seconds", "model_repo", "revision"]))
@@ -268,6 +268,25 @@ class SegmentsTest(RunCase):
             self.assertEqual(listed[name]["meta"], {"segment": i, "voice": voice, "duration_s": round(len(text) * SECONDS_PER_CHAR, 2), "characters": len(text)})
         self.assertEqual(listed["speech.wav"]["meta"]["segments"], 3)
 
+    def test_a_segment_of_several_chunks_has_the_pause_between_them_in_its_file(self):
+        first = "Toto je prvá dlhá veta o počasí " + "a o ďalších veciach " * 12 + "na konci dňa."
+        second = "Druhá veta je tiež dlhá " + "a hovorí o meste " * 14 + "pri rieke."
+        segments = [{"text": LINES[0], "voice": "klara"}, {"text": f"{first} {second}", "voice": "peter"}]
+        code, _, err = self.run_job({"model": "omnivoice", "format": "wav", "segments": segments, "segment_files": True})
+        self.assertEqual(code, 0, err)
+        spoken = [c["text"] for c in calls(self.root) if c["voice"] == "peter"]
+        self.assertEqual(spoken, [first, second])
+        self.assertAlmostEqual(self.duration(self.out / "segments" / "02.wav"),
+                               (len(first) + len(second)) * SECONDS_PER_CHAR + 0.3, delta=1 / 24000 + 1e-6)
+
+    def test_a_segments_folder_that_cannot_be_made_is_exit_1_and_leaves_no_speech(self):
+        self.out.mkdir(parents=True, exist_ok=True)
+        (self.out / "segments").write_text("in the way", encoding="utf-8")
+        code, _, err = self.segments_job(segment_files=True)
+        self.assertEqual(code, 1, err)
+        self.assertTrue(last_line(err).startswith("tts: the folder of segments/01.wav cannot be made ("), err)
+        self.assertEqual(self.outputs(), ["segments"])  # only the file that was in the way
+
     def test_piper_speaks_segments_in_its_one_voice(self):
         code, _, err = self.run_job({"segments": [{"text": LINES[0]}, {"text": LINES[1], "pause_ms": 0}]})
         self.assertEqual(code, 0, err)
@@ -275,6 +294,7 @@ class SegmentsTest(RunCase):
         self.assertEqual([c["voice"] for c in calls(self.root)], ["lili", "lili"])
         meta = self.listed()["speech.mp3"]["meta"]
         self.assertEqual((meta["voice"], meta["voices"], meta["segments"]), ("lili", "lili", 2))
+        self.assertRegex(err.splitlines()[0], r"^tts: piper, 2 segments in 1 voice, mp3, speed 1\.0: \d+ characters$")
 
     def test_a_failure_in_the_second_segment_leaves_nothing(self):
         for segment_files in (True, False):

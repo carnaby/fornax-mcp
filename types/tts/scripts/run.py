@@ -131,11 +131,13 @@ def main(argv=None):
     except Exception as e:  # a fault of the pack, not of the request: retried like any other failure
         return fail(FAILED, lib.failure_text(e, "the text could not be prepared"))
     if request.segments is None:
-        say(f"{request.model}, voice {request.voice}, {request.format}, speed {request.speed}: {prepared.characters} characters in {len(prepared.paragraphs)} paragraphs, {prepared.chunks} chunks")
+        say(f"{request.model}, voice {request.voice}, {request.format}, speed {request.speed}: {prepared.characters} characters in "
+            f"{lib.counted(len(prepared.paragraphs), 'paragraph')}, {lib.counted(prepared.chunks, 'chunk')}")
         voices = [request.voice]
     else:
         voices = list(dict.fromkeys(segment.voice for segment in request.segments))
-        say(f"{request.model}, {len(request.segments)} segments in {len(voices)} voices, {request.format}, speed {request.speed}: {prepared.characters} characters")
+        say(f"{request.model}, {lib.counted(len(request.segments), 'segment')} in {lib.counted(len(voices), 'voice')}, "
+            f"{request.format}, speed {request.speed}: {prepared.characters} characters")
 
     try:
         import synth

@@ -388,6 +388,11 @@ def segment_meta(i, voice, duration_s, characters):
     return {"segment": i, "voice": voice, "duration_s": round(duration_s, 2), "characters": characters}
 
 
+def counted(n, noun):
+    """'1 voice', '2 voices'."""
+    return f"{n} {noun}" + ("" if n == 1 else "s")
+
+
 def one_line(text, limit=300):
     text = " ".join(str(text).split())
     return text if len(text) <= limit else text[: limit - 1] + "…"
