@@ -86,28 +86,27 @@ export async function runMaintenance(deps: RouteDeps) {
   // One transaction before any await: the old jobs' rows are gone before a submit_job could name one of their outputs.
   // Spec 17 § 3.2: an output a job outside the old ones holds as its input stays, as an input of its owner; the orphan
   // rule below takes it once no job holds it.
+  // The old jobs go into each statement as a subquery, not as a list of ids: SQLite takes at most 32 766 variables in one
+  // statement. `now` is fixed, and their rows go last, so the subquery names the same jobs in every statement.
   const { old, doomed } = db.transaction((tx) => {
-    const old = tx
-      .select({ id: jobs.id })
-      .from(jobs)
-      .where(and(inArray(jobs.state, ['succeeded', 'failed', 'canceled']), lt(jobs.finishedAt, ago(now, r.finishedMs))))
-      .all()
-      .map((x) => x.id);
-    if (!old.length) return { old, doomed: [] };
+    const isOld = and(inArray(jobs.state, ['succeeded', 'failed', 'canceled']), lt(jobs.finishedAt, ago(now, r.finishedMs)));
+    const old = tx.select({ n: count() }).from(jobs).where(isOld).get()?.n ?? 0;
+    if (!old) return { old, doomed: [] };
+    const oldIds = tx.select({ id: jobs.id }).from(jobs).where(isOld);
     tx.update(files)
       .set({ kind: 'input', jobId: null })
       .where(and(
-        inArray(files.jobId, old),
+        inArray(files.jobId, oldIds),
         eq(files.kind, 'output'),
-        sql`exists (select 1 from ${jobInputs} where ${jobInputs.fileId} = ${files.id} and ${notInArray(jobInputs.jobId, old)})`,
+        sql`exists (select 1 from ${jobInputs} where ${jobInputs.fileId} = ${files.id} and ${notInArray(jobInputs.jobId, oldIds)})`,
       ))
       .run();
     // The rows go here too: after a crash during the disk removals below only files without a row are left, and the
     // disk sweep removes those.
-    const doomed = tx.delete(files).where(inArray(files.jobId, old)).returning().all();
-    tx.delete(jobInputs).where(inArray(jobInputs.jobId, old)).run();
-    tx.delete(webhookDeliveries).where(inArray(webhookDeliveries.jobId, old)).run();
-    tx.delete(jobs).where(inArray(jobs.id, old)).run();
+    const doomed = tx.delete(files).where(inArray(files.jobId, oldIds)).returning().all();
+    tx.delete(jobInputs).where(inArray(jobInputs.jobId, oldIds)).run();
+    tx.delete(webhookDeliveries).where(inArray(webhookDeliveries.jobId, oldIds)).run();
+    tx.delete(jobs).where(inArray(jobs.id, oldIds)).run();
     return { old, doomed };
   });
   if (doomed.length) diskErrors += (await deleteFiles(deps, doomed)).failed;
@@ -141,7 +140,7 @@ export async function runMaintenance(deps: RouteDeps) {
   const swept = await sweepDisk(deps, now);
   diskErrors += swept.failed;
 
-  return { leases, orphans: orphanRows.length, unavailable, finished: old.length, pendingTokens, swept: swept.removed, diskErrors };
+  return { leases, orphans: orphanRows.length, unavailable, finished: old, pendingTokens, swept: swept.removed, diskErrors };
 }
 
 /**

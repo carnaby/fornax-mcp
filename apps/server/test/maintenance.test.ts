@@ -205,6 +205,19 @@ describe('retention of an output another job holds', () => {
     expect(onDisk(speech.id)).toBe(false);
   });
 
+  test('a pass over more old jobs than one SQLite statement takes variables (32 766) removes them all', async () => {
+    announce(t.db, [renderContract], t.clock.now);
+    const alice = issueToken(t.db, 'alice');
+    const id = await submit(alice, await uploadFile(t.app, alice, 'a.blend', 'A'));
+    await t.app.inject({ method: 'POST', url: `/api/jobs/${id}/cancel`, headers: { authorization: `Bearer ${alice}` } });
+    const row = t.db.select().from(jobs).where(eq(jobs.id, id)).get()!;
+    const copies = Array.from({ length: 33_000 }, (_, i) => ({ ...row, id: `${id}-${i}` }));
+    for (let i = 0; i < copies.length; i += 1000) t.db.insert(jobs).values(copies.slice(i, i + 1000)).run();
+    t.clock.advance(14 * DAY + 1);
+    expect(await runMaintenance(deps())).toMatchObject({ finished: 33_001, diskErrors: 0 });
+    expect(t.db.select().from(jobs).all()).toEqual([]);
+  });
+
   test('a pass that stops during its disk removals leaves no row of the old job; a later sweep removes the files', async () => {
     const s = await setup();
     const a = await s.succeeded();
