@@ -65,6 +65,9 @@ describe('the MCP endpoint', () => {
     expect(ins).toMatch(/cannot run commands.*give the user the command/s);
     expect(ins).toContain('get_output');
     expect(ins).toContain('result_url');
+    expect(ins).toContain('until: "finished"');
+    expect(ins).toContain('ends_in_s');
+    expect(tools.find((x) => x.name === 'get_job')!.description).toContain('until');
   });
 
   // Claude Code and claude.ai cut the instructions at 4096 characters without an error, and tool descriptions

@@ -21,6 +21,9 @@ import type { Block, ToolResult } from './types.js';
 export const MCP_SERVER_VERSION = FORNAX_VERSION;
 /** Caps the elements one tools/call may carry (GHSA-46jr-4wx8-v453: validating a huge argument list can exhaust memory). */
 const MAX_TOOL_INPUT_ELEMENTS = 10_000;
+/** get_job until finished: the key of a job that has not ended yet, and the states that end it. */
+const OPEN = 'open';
+const FINISHED_STATES = new Set(['succeeded', 'failed', 'canceled']);
 
 export type McpCaller = { kind: 'active'; identity: Identity } | { kind: 'pending'; fingerprint: string };
 export type McpContext = { deps: RouteDeps; caller: McpCaller; log: Pick<FastifyBaseLogger, 'error'> };
@@ -126,11 +129,13 @@ export function buildMcpServer(ctx: McpContext): McpServer {
           .number().int().min(0).max(MAX_MCP_JOB_WAIT_S).optional()
           .describe('With change: wait up to this many seconds for the job to change; 0 or none answers at once.'),
         change: z.string().max(64).optional().describe('The change value of your previous get_job answer.'),
+        until: z.enum(['finished']).optional()
+          .describe('finished: with wait_seconds, wait only for the job to end (succeeded, failed or canceled), not for its progress; no change needed.'),
         outputs_offset: z.number().int().min(0).max(100_000).optional().describe('The first output to list (outputs_next_offset of the previous answer); 0 when left out.'),
         outputs_limit: z.number().int().min(1).max(200).optional().describe(`How many outputs to list; ${OUTPUTS_PAGE} when left out.`),
       }),
     },
-    ({ job_id, wait_seconds, change, outputs_offset, outputs_limit }, sdk) =>
+    ({ job_id, wait_seconds, change, until, outputs_offset, outputs_limit }, sdk) =>
       runJson(ctx, async (me) => {
         const read = () => {
           const row = getOwnJob(db, me.tokenId, job_id);
@@ -138,7 +143,10 @@ export function buildMcpServer(ctx: McpContext): McpServer {
         };
         // The request's signal ends the wait when the client cancels or the connection closes. The change is the job's
         // own (computed before paging), so every page of the same job waits the same way.
-        const view = await waitForJobChange(read, change, (wait_seconds ?? 0) * 1000, sdk.mcpReq.signal);
+        // Spec 19 § 2: until finished waits on a key that changes only when the job ends, so progress does not wake it.
+        const view = until === 'finished'
+          ? await waitForJobChange(read, OPEN, (wait_seconds ?? 0) * 1000, sdk.mcpReq.signal, (v) => (FINISHED_STATES.has(v.state) ? 'finished' : OPEN))
+          : await waitForJobChange(read, change, (wait_seconds ?? 0) * 1000, sdk.mcpReq.signal);
         return pageOutputs(view, outputs_offset ?? 0, outputs_limit ?? OUTPUTS_PAGE);
       }),
   );
