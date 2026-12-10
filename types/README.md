@@ -113,7 +113,8 @@ Rules, checked when the pack loads:
   so are two names that differ only in letter case, and an output named `log.txt`.
 - An optional `{out}/outputs.json` adds metadata and previews:
   `{"frame_0001.png": {"meta": {"width": 1920}, "preview": "previews/frame_0001.jpg"}}`. A file named as a preview is
-  not listed as an output of its own.
+  not listed as an output of its own. Clients see the outputs in the order of its keys, then the files it does not list
+  by name: list the main output first (the render pack lists `video.mp4` before the frames).
 - `max_runtime` is enforced: the whole process tree is killed and the job fails (and may be retried).
 - `default_priority` is the priority of a job submitted without one: `high`, `normal` (the default) or `idle`. An idle
   job never starts by itself: the worker's operator starts it (tray, `fornax queue start-idle`) or its client changes

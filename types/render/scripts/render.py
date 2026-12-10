@@ -16,7 +16,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import bpy  # noqa: E402
 from blender_gpu import enable_gpu  # noqa: E402
-from render_lib import EEVEE_REFUSED, EXTENSIONS, FILE_FORMATS, InvalidParams, backend_label, encoding_line, engine_of, eevee_ready, first_file_strip, first_refused_node, frame_name, frames, gpu_settings, outputs_entry, preview_name, preview_size, probe_eevee, progress_line, samples_for, script_args, timing_line, video_args, video_entry  # noqa: E402
+from render_lib import EEVEE_REFUSED, EXTENSIONS, FILE_FORMATS, InvalidParams, backend_label, encoding_line, engine_of, eevee_ready, first_file_strip, first_refused_node, frame_name, frames, gpu_settings, outputs_entry, outputs_json, preview_name, preview_size, probe_eevee, progress_line, samples_for, script_args, timing_line, video_args, video_entry  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
@@ -235,7 +235,7 @@ def main():
 
     out = os.path.abspath(args.out)
     os.makedirs(os.path.join(out, "previews"), exist_ok=True)
-    entries = {}
+    entries, video = {}, None
     rendering = 0.0
     for done, frame in enumerate(todo, 1):
         scene.frame_set(frame)
@@ -259,9 +259,9 @@ def main():
             for line in lines[-20:]:
                 print(f"ffmpeg: {line}", file=sys.stderr, flush=True)
             leave(1, f"encoding the video failed ({lines[-1] if lines else f'ffmpeg exit {r.returncode}'})")
-        entries["video.mp4"] = video_entry(fps, len(todo), crf, width, height)
+        video = video_entry(fps, len(todo), crf, width, height)
     with open(os.path.join(out, "outputs.json"), "w", encoding="utf-8") as f:
-        json.dump(entries, f)
+        json.dump(outputs_json(entries, video), f)
 
 
 main()

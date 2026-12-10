@@ -250,6 +250,12 @@ def video_entry(fps, frames_count, crf, width, height):
     return {"meta": {"fps": fps, "frames": frames_count, "crf": crf, "width": width + width % 2, "height": height + height % 2}}
 
 
+def outputs_json(frame_entries, video):
+    """The content of outputs.json: video.mp4 first when there is one (the server lists outputs in this order, spec 19
+    § 1), then the frames in the order they were rendered."""
+    return {"video.mp4": video, **frame_entries} if video is not None else dict(frame_entries)
+
+
 def encoding_line():
     return json.dumps({"progress": 1.0, "message": "encoding the video"})
 

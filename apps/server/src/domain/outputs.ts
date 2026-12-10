@@ -105,9 +105,12 @@ export function completeJob(db: Db, id: string, lease: string, body: CompleteBod
       previews.add(p);
     }
     for (const p of previews) db.update(files).set({ kind: 'preview' }).where(eq(files.id, byName.get(p)!.id)).run();
+    // Spec 19 § 1: the pack's order (the keys of outputs.json) first, the outputs it does not list after them by name.
+    const listed = new Map(Object.keys(body.outputs).map((name, i) => [name, i]));
+    const rank = (name: string) => listed.get(name) ?? listed.size;
     const outputs = rows
       .filter((r) => r.kind === 'output' && !previews.has(r.name))
-      .sort((a, b) => (a.name < b.name ? -1 : 1))
+      .sort((a, b) => rank(a.name) - rank(b.name) || (a.name < b.name ? -1 : 1))
       .map((r) => {
         const info = Object.hasOwn(body.outputs, r.name) ? body.outputs[r.name] : undefined;
         if (info?.meta) db.update(files).set({ meta: info.meta }).where(eq(files.id, r.id)).run();

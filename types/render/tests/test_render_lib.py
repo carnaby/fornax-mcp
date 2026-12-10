@@ -9,7 +9,7 @@ from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 
-from render_lib import DEFAULT_SAMPLES, EEVEE_REFUSED, ENVIRONMENT_MAX, MAX_FRAMES, InvalidParams, backend_label, check_args, eevee_engine_id, eevee_ready, eevee_text, encoding_line, engine_of, environment_line, ffmpeg_version, first_file_strip, first_refused_node, frame_name, frames, gpu_backend, gpu_settings, has_libx264, outputs_entry, preview_name, preview_size, probe_result, progress_line, refused_node, samples_for, script_args, timing_line, video_args, video_entry  # noqa: E402
+from render_lib import DEFAULT_SAMPLES, EEVEE_REFUSED, ENVIRONMENT_MAX, MAX_FRAMES, InvalidParams, backend_label, check_args, eevee_engine_id, eevee_ready, eevee_text, encoding_line, engine_of, environment_line, ffmpeg_version, first_file_strip, first_refused_node, frame_name, frames, gpu_backend, gpu_settings, has_libx264, outputs_entry, outputs_json, preview_name, preview_size, probe_result, progress_line, refused_node, samples_for, script_args, timing_line, video_args, video_entry  # noqa: E402
 
 
 class ScriptArgs(unittest.TestCase):
@@ -171,6 +171,13 @@ class Video(unittest.TestCase):
 
     def test_video_entry_has_even_sizes_and_no_preview(self):
         self.assertEqual(video_entry(24, 48, 18, 1081, 2339), {"meta": {"fps": 24, "frames": 48, "crf": 18, "width": 1082, "height": 2340}})
+
+    def test_outputs_json_lists_the_video_first_then_the_frames_in_order(self):
+        frames_ = {"frame_0001.png": {"meta": {"frame": 1}}, "frame_0002.png": {"meta": {"frame": 2}}}
+        video = video_entry(24, 2, 18, 4, 4)
+        self.assertEqual(list(outputs_json(frames_, video)), ["video.mp4", "frame_0001.png", "frame_0002.png"])
+        self.assertEqual(outputs_json(frames_, video)["video.mp4"], video)
+        self.assertEqual(list(outputs_json(frames_, None)), ["frame_0001.png", "frame_0002.png"])
 
     def test_encoding_line(self):
         self.assertEqual(json.loads(encoding_line()), {"progress": 1.0, "message": "encoding the video"})
