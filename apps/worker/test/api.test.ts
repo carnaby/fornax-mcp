@@ -86,7 +86,7 @@ describe('WorkerApi', () => {
     await api.complete(job.id, job.lease, { 'result.txt': { meta: { chars: 5 } } });
     const seen = await alice.job(jobId);
     expect(seen).toMatchObject({ state: 'succeeded', log: 'log.txt' });
-    expect(seen.outputs.map((o: { name: string }) => o.name)).toEqual(['deep/er/x.txt', 'result.txt']);
+    expect(seen.outputs.map((o: { name: string }) => o.name)).toEqual(['result.txt', 'deep/er/x.txt']); // listed in outputs.json first (spec 19 § 1)
     expect(await alice.download(jobId, 'deep/er/x.txt')).toBe('HELLO');
   });
 
