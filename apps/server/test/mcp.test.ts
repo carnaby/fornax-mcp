@@ -65,6 +65,15 @@ describe('the MCP endpoint', () => {
     expect(ins).toContain('result_url');
   });
 
+  // Claude Code and claude.ai cut the instructions at 4096 characters without an error, and tool descriptions
+  // are believed to be cut near 2048; the limits below keep a margin (the host name in the text varies).
+  test('the instructions and every tool description stay short enough not to be cut by clients', async () => {
+    const client = await mcp.connect('/mcp', bearerHeader(issueToken(t.db, 'alice')));
+    expect((client.getInstructions() ?? '').length).toBeLessThanOrEqual(3600);
+    const { tools } = await client.listTools();
+    for (const tool of tools) expect((tool.description ?? '').length, tool.name).toBeLessThanOrEqual(1800);
+  });
+
   test("list_job_types shows each type's environment (spec 12)", async () => {
     announce(t.db, [renderContract], t.clock.now, { render: 'Blender 5.2.2 LTS, Cycles on OPTIX (Fake GPU)' });
     const client = await mcp.connect('/mcp', bearerHeader(issueToken(t.db, 'alice')));
