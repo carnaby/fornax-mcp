@@ -195,5 +195,7 @@ test('a running job that is not a lease keeps the old sentence', () => {
   expect(runningText(t.db, r, t.clock.now, 'UTC')).toBe('running render by agent-r since 10:00 UTC');
   expect(leaseEndsBy(r)).toBeNull();
   expect(leaseEndsBy({ type: 'lease', params: { minutes: 1.5 }, startedAt: t.clock.now })).toBeNull();
+  expect(leaseEndsBy({ type: 'lease', params: { minutes: '120' }, startedAt: t.clock.now })).toBeNull();
+  expect(leaseEndsBy({ type: 'lease', params: { minutes: 120 }, startedAt: null })).toBeNull();
   expect(leaseEndsBy({ type: 'lease', params: { minutes: 120 }, startedAt: t.clock.now })?.toISOString()).toBe(new Date(t.clock.now.getTime() + 7_200_000).toISOString());
 });

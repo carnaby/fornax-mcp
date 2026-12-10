@@ -183,6 +183,8 @@ export function jobChange(v: Watched): string {
   return createHash('sha256').update(JSON.stringify(watched)).digest('hex').slice(0, 16);
 }
 
+const HIGH = PRIORITIES.indexOf('high');
+
 type HighWaiting = { count: number | null; first: { id: string; agent: string | null; owner: string | null; since: string } | null };
 
 /**
@@ -191,7 +193,7 @@ type HighWaiting = { count: number | null; first: { id: string; agent: string | 
  */
 function highWaiting(db: Db, row: JobRow): HighWaiting {
   if (row.state !== 'running') return { count: null, first: null };
-  const where = and(eq(jobs.state, 'queued'), eq(jobs.priority, PRIORITIES.indexOf('high')), ne(jobs.id, row.id));
+  const where = and(eq(jobs.state, 'queued'), eq(jobs.priority, HIGH), ne(jobs.id, row.id));
   const offered = and(eq(jobTypes.name, jobs.type), eq(jobTypes.offered, true));
   const n = db.select({ n: count() }).from(jobs).innerJoin(jobTypes, offered).where(where).get()?.n ?? 0;
   const first = n
