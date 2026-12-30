@@ -3,7 +3,7 @@ import { conflict, notFound } from '../domain/errors.js';
 import type { FileRow } from '../domain/files.js';
 import type { JobRow } from '../domain/jobs.js';
 import { downloadableFile, jobFile } from '../domain/outputs.js';
-import { INLINE_IMAGE_BYTES, INLINE_TEXT_BYTES, isTextMime } from '../files/mime.js';
+import { INLINE_IMAGE_BYTES, isTextMime } from '../files/mime.js';
 import { imageInfo, PREVIEW_MAX_SOURCE_BYTES, PREVIEWABLE, renderPreview, serverPreviewName } from '../files/preview.js';
 import { textWindow } from '../files/text-window.js';
 import type { RouteDeps } from '../http/deps.js';
@@ -11,6 +11,16 @@ import { downloadUrl } from '../http/links.js';
 import type { Block } from './types.js';
 
 const json = (v: unknown): Block => ({ type: 'text', text: JSON.stringify(v) });
+
+/**
+ * A text part of get_output, in bytes (never fewer than its characters). Claude Code saves a tool result of more than
+ * 50 000 characters to a file and shows the agent only its start: the default leaves room for the JSON block about the
+ * file. A client may ask for up to TEXT_PART_MAX_BYTES; RESULT_MAX_CHARS, declared in tools/list as
+ * _meta["anthropic/maxResultSizeChars"], lets Claude Code show such a part too.
+ */
+export const TEXT_PART_BYTES = 45_000;
+export const TEXT_PART_MAX_BYTES = 60_000;
+export const RESULT_MAX_CHARS = 70_000;
 
 /** Image blocks larger than this on a side are refused by Claude (8000 px, 2000 px once a conversation holds many images). */
 export const IMAGE_BLOCK_MAX_PX = 2000;
@@ -84,7 +94,7 @@ export async function outputBlocks(deps: RouteDeps, job: JobRow, name: string, w
   if (file.kind === 'log' || isTextMime(file.mime)) {
     // Spec 14 § 6.1: text in parts. Without an offset a long log starts with its end (how the job went), other text
     // with its beginning.
-    const max = window.maxBytes ?? INLINE_TEXT_BYTES;
+    const max = window.maxBytes ?? TEXT_PART_BYTES;
     const fromEnd = window.offset === undefined && file.kind === 'log' && file.size > max;
     const start = window.offset !== undefined ? Math.min(window.offset, file.size) : fromEnd ? file.size - max : 0;
     const buf = await readOrGone(file, () => deps.store.readRange(file.id, start, Math.min(max, file.size - start)));

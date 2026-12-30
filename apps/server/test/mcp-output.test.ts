@@ -85,8 +85,8 @@ describe('get_output', () => {
     expect(original.rawPayload.equals(png)).toBe(true);
   });
 
-  test('text and JSON up to 60 kB come back whole; larger text in parts; other files as a link', async () => {
-    const job = await jobWith([['result.json', '{"words": 3}'], ['document.md', '# Nadpis'], ['big.txt', 'x'.repeat(60_001)], ['clip.mp4', 'MP4'], ['log.txt', 'all good', 'log']]);
+  test('text and JSON up to 45 kB come back whole; larger text in parts; other files as a link', async () => {
+    const job = await jobWith([['result.json', '{"words": 3}'], ['document.md', '# Nadpis'], ['big.txt', 'x'.repeat(45_001)], ['clip.mp4', 'MP4'], ['log.txt', 'all good', 'log']]);
     await job.complete();
     const client = await mcp.connect('/mcp', bearerHeader(job.alice));
     const get = (name: string) => callTool(client, 'get_output', { job_id: job.id, name });
@@ -101,29 +101,45 @@ describe('get_output', () => {
 
     const big = await get('big.txt');
     expect(big.blocks.map((b) => b.type)).toEqual(['text', 'text']);
-    expect(JSON.parse(big.text)).toMatchObject({ name: 'big.txt', size: 60_001, offset: 0, next_offset: 60_000 });
-    expect(big.blocks[1]!.text).toBe('x'.repeat(60_000));
-    const rest = await callTool(client, 'get_output', { job_id: job.id, name: 'big.txt', offset: 60_000 });
-    expect(JSON.parse(rest.text)).toMatchObject({ offset: 60_000, next_offset: null });
+    expect(JSON.parse(big.text)).toMatchObject({ name: 'big.txt', size: 45_001, offset: 0, next_offset: 45_000 });
+    expect(big.blocks[1]!.text).toBe('x'.repeat(45_000));
+    const rest = await callTool(client, 'get_output', { job_id: job.id, name: 'big.txt', offset: 45_000 });
+    expect(JSON.parse(rest.text)).toMatchObject({ offset: 45_000, next_offset: null });
     expect(rest.blocks[1]!.text).toBe('x');
     const video = await get('clip.mp4');
     expect(video.blocks).toHaveLength(1);
     expect(JSON.parse(video.text)).toMatchObject({ name: 'clip.mp4', mime: 'video/mp4', download_url: expect.stringContaining('/outputs/clip.mp4?sig=') });
   });
 
-  test('a log over 60 kB comes back as its last 60 kB, cut on a character boundary', async () => {
-    // 'é' is two bytes in UTF-8; the cut at 60 000 bytes from the end falls inside one of them.
-    const log = `${'é'.repeat(40_000)}x${'y'.repeat(9_998)}END`;
+  test('a log over 45 kB comes back as its last 45 kB, cut on a character boundary', async () => {
+    // 'é' is two bytes in UTF-8; the cut at 45 000 bytes from the end falls inside one of them.
+    const log = `${'é'.repeat(40_000)}x${'y'.repeat(9_999)}END`;
     const job = await jobWith([['log.txt', log, 'log']]);
     await job.complete();
     const r = await job.get('log.txt');
     expect(r.blocks.map((b) => b.type)).toEqual(['text', 'text']);
-    expect(JSON.parse(r.text)).toMatchObject({ name: 'log.txt', size: Buffer.byteLength(log), note: expect.stringContaining('last 60 kB') });
+    expect(JSON.parse(r.text)).toMatchObject({ name: 'log.txt', size: Buffer.byteLength(log), note: expect.stringContaining('last 45 kB') });
     const tail = r.blocks[1]!.text!;
-    expect(Buffer.byteLength(tail)).toBeLessThanOrEqual(60_000);
-    expect(Buffer.byteLength(tail)).toBeGreaterThan(59_990);
+    expect(Buffer.byteLength(tail)).toBe(44_999);
     expect(log.endsWith(tail)).toBe(true);
     expect(tail.startsWith('é')).toBe(true);
+  });
+
+  // Claude Code saves a tool result of more than 50 000 characters to a file and shows only its start, unless the tool
+  // declares a higher limit in tools/list.
+  test('a part fits 50 000 characters; the largest one asked for fits the limit the tool declares', async () => {
+    const name = `${'n'.repeat(90)}.txt`;
+    const job = await jobWith([[name, 'x'.repeat(100_000)]]);
+    await job.complete({ [name]: { meta: { note: 'm'.repeat(500) } } });
+    const client = await mcp.connect('/mcp', bearerHeader(job.alice));
+    const length = async (args: object) =>
+      (await callTool(client, 'get_output', { job_id: job.id, name, ...args })).blocks.reduce((n, b) => n + b.text!.length, 0);
+    expect(await length({})).toBeLessThanOrEqual(50_000);
+    const largest = await length({ max_bytes: 60_000 });
+    expect(largest).toBeGreaterThan(60_000);
+    const declared = (await client.listTools()).tools.find((x) => x.name === 'get_output')!._meta?.['anthropic/maxResultSizeChars'];
+    expect(declared).toBe(70_000);
+    expect(largest).toBeLessThanOrEqual(70_000);
   });
 
   test('a log can be read from the start in parts; max_bytes sets the part size', async () => {

@@ -128,8 +128,9 @@ pass the same `job:<job_id>:<output name>` reference, not the file id shown in `
 lists its outputs 20 at a time, in the order the job type lists them (e.g. `video.mp4` before the frames of a render;
 `outputs_offset` for the next ones) and gives `archive_url`, a link valid 24 hours to
 one ZIP of all outputs and the log (`null` until there are outputs). `get_output` returns an image as a preview plus a
-download link, a text or JSON output as text in parts (`max_bytes`, up to 60 kB; pass `next_offset` as `offset` for the
-next part; a log without `offset` starts with its end), and anything else as a download link valid 24 hours.
+download link, a text or JSON output as text in parts of 45 kB (`max_bytes`: up to 60 kB; pass `next_offset` as
+`offset` for the next part; a log without `offset` starts with its end), and anything else as a download link valid 24
+hours.
 
 ### REST API
 

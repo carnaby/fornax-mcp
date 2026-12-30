@@ -14,7 +14,7 @@ import { workerOnline } from '../domain/worker-state.js';
 import type { RouteDeps } from '../http/deps.js';
 import { archiveUrl, resultUrl } from '../http/links.js';
 import { OUTPUTS_PAGE, outputsSummary, pageOutputs, shortParams } from './job-outputs.js';
-import { outputBlocks } from './output.js';
+import { outputBlocks, RESULT_MAX_CHARS, TEXT_PART_BYTES, TEXT_PART_MAX_BYTES } from './output.js';
 import { createUploadDescription, serverInstructions, TOOL_DESCRIPTIONS as D, TOOL_TITLES as T } from './text.js';
 import type { Block, ToolResult } from './types.js';
 
@@ -157,11 +157,12 @@ export function buildMcpServer(ctx: McpContext): McpServer {
       title: T.get_output,
       description: D.get_output,
       annotations: READS,
+      _meta: { 'anthropic/maxResultSizeChars': RESULT_MAX_CHARS },
       inputSchema: z.strictObject({
         job_id: jobId,
         name: z.string().min(1).max(300).describe('An output name as get_job lists it, the preview name of an output, or the log name.'),
         offset: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional().describe('Text: the byte to start at (next_offset of the previous answer); a log without it starts with its end.'),
-        max_bytes: z.number().int().min(1_000).max(60_000).optional().describe('Text: at most this many bytes per part; 60000 when left out.'),
+        max_bytes: z.number().int().min(1_000).max(TEXT_PART_MAX_BYTES).optional().describe(`Text: at most this many bytes per part; ${TEXT_PART_BYTES} when left out.`),
       }),
     },
     ({ job_id, name, offset, max_bytes }) => runBlocks(ctx, (me) => outputBlocks(deps, getOwnJob(db, me.tokenId, job_id), name, { offset, maxBytes: max_bytes })),
