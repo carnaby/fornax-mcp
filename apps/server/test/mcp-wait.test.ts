@@ -17,8 +17,10 @@ async function setup() {
   const claim = async () => (await t.app.inject({ method: 'POST', url: '/api/worker/jobs/claim', headers: as(worker), payload: { wait: 0 } })).json().lease as string;
   const beat = (lease: string, progress: number) =>
     t.app.inject({ method: 'POST', url: `/api/worker/jobs/${id}/heartbeat`, headers: as(worker), payload: { lease, progress } });
+  const end = (how: 'complete' | 'fail', body: object) =>
+    t.app.inject({ method: 'POST', url: `/api/worker/jobs/${id}/${how}`, headers: as(worker), payload: body });
   const cancel = () => t.app.inject({ method: 'POST', url: `/api/jobs/${id}/cancel`, headers: as(alice) });
-  return { client, id: id as string, claim, beat, cancel };
+  return { client, id: id as string, claim, beat, end, cancel };
 }
 
 test('until finished answers at once for a finished job', async () => {
@@ -40,6 +42,21 @@ test('until finished is not woken by progress, only by the end (spec 19 § 2)', 
   expect(early).toBe('pending');
   await s.cancel();
   expect((await pending).state).toBe('canceled');
+});
+
+test.each([
+  { state: 'succeeded', how: 'complete', body: { outputs: {} } },
+  { state: 'failed', how: 'fail', body: { error: 'boom', permanent: true } },
+] as const)('until finished is woken when the job has $state', async ({ state, how, body }) => {
+  const s = await setup();
+  const lease = await s.claim();
+  const pending = callJson(s.client, 'get_job', { job_id: s.id, until: 'finished', wait_seconds: 10 });
+  await until(() => jobChanges.waiting === 1);
+  const t0 = Date.now();
+  expect((await s.end(how, { lease, ...body })).statusCode).toBe(200);
+  expect((await pending).state).toBe(state);
+  // Woken by the end, not by the 10 s running out.
+  expect(Date.now() - t0).toBeLessThan(5000);
 });
 
 test('until without wait_seconds answers at once', async () => {

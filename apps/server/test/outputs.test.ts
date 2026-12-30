@@ -54,10 +54,19 @@ describe('outputs', () => {
   test('outputs come in the order outputs.json lists them, then the rest by name', async () => {
     const r = await running();
     for (const name of ['frame_0001.png', 'frame_0002.png', 'video.mp4', 'notes.txt']) expect((await r.put(name, 'x')).statusCode).toBe(201);
-    // JSON keys keep their order on the way; an integer-like name would move first in JS, so packs use extensions.
+    // JSON keys keep their order on the way.
     expect((await r.complete({ 'video.mp4': {}, 'frame_0002.png': {}, 'frame_0001.png': {} })).statusCode).toBe(200);
     const job = (await t.app.inject({ method: 'GET', url: `/api/jobs/${r.id}`, headers: { authorization: `Bearer ${r.alice}` } })).json();
     expect(job.outputs.map((o: { name: string }) => o.name)).toEqual(['video.mp4', 'frame_0002.png', 'frame_0001.png', 'notes.txt']);
+  });
+
+  test('an output named by digits alone comes first wherever outputs.json lists it, and keeps its metadata', async () => {
+    const r = await running();
+    for (const name of ['speech.wav', '7', '7.txt']) expect((await r.put(name, 'x')).statusCode).toBe(201);
+    // JavaScript moves integer-like keys to the front of an object; types/README.md tells pack authors.
+    expect((await r.complete({ 'speech.wav': {}, '7.txt': {}, '7': { meta: { part: 7 } } })).statusCode).toBe(200);
+    const job = (await t.app.inject({ method: 'GET', url: `/api/jobs/${r.id}`, headers: { authorization: `Bearer ${r.alice}` } })).json();
+    expect(job.outputs.map((o: { name: string; meta: unknown }) => [o.name, o.meta])).toEqual([['7', { part: 7 }], ['speech.wav', null], ['7.txt', null]]);
   });
 
   test('outputs without metadata are listed too', async () => {

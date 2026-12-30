@@ -127,7 +127,7 @@ export function buildMcpServer(ctx: McpContext): McpServer {
         job_id: jobId,
         wait_seconds: z
           .number().int().min(0).max(MAX_MCP_JOB_WAIT_S).optional()
-          .describe('With change: wait up to this many seconds for the job to change; 0 or none answers at once.'),
+          .describe('With change or until: wait up to this many seconds for the job to change (until: to end); 0 or none answers at once.'),
         change: z.string().max(64).optional().describe('The change value of your previous get_job answer.'),
         until: z.enum(['finished']).optional()
           .describe('finished: with wait_seconds, wait only for the job to end (succeeded, failed or canceled), not for its progress; no change needed.'),
